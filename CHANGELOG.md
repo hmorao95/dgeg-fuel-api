@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-10-26
+
+### Added
+
+- `DGEGFuel`: a client for the API behind the DGEG fuel-price portal
+  (precoscombustiveis.dgeg.gov.pt). No key is needed.
+  - Catalogues: `fuel_types()`, `brands()`, `station_types()`, `districts()`
+    and `municipalities(district=None)`.
+  - `stations()` searches stations by fuel, brand, station type, district and
+    municipality. It pages through every match and returns one row per station
+    and fuel, with the price as a float in euros, a `price_unit` column and a
+    parsed `updated_at`.
+  - `station(id)` returns a `Station` dataclass (address, coordinates, opening
+    hours, services, payment methods and price board); `station_prices(id)`
+    returns the price board as a DataFrame.
+  - `daily_averages(fuels, start, end)` downloads the daily national averages
+    (mean, mean before discount, standard deviation, minimum, maximum, the mean
+    to four decimals and the number of stations). It pages by date. The history
+    starts on 2008-11-18 (`EARLIEST_DAILY_AVERAGE`).
+  - Filters accept names as well as ids, matched without regard to case or
+    accents; an unknown name raises `ValueError`.
+  - One `_request` choke point: it unwraps the `status`/`mensagem`/`resultado`
+    envelope, treats "Nenhum ... encontrado" as an empty result, raises
+    `DGEGError` on API errors, HTML or non-JSON answers, and retries 5xx answers
+    with exponential back-off.
+  - A client-side throttle, an optional on-disk cache with a time-to-live, and
+    an injectable `requests.Session`.
+  - `to_csv`, `to_excel`, `to_parquet` and `to_json` writers.
+- A python-fire command-line interface (`dgeg-fuel`): `fuel-types`, `brands`,
+  `station-types`, `districts`, `municipalities`, `stations`, `station` and
+  `daily-averages`, each with `--out`. Expected errors print one line and exit
+  with code 1.
+- Network-mocked test suite with canned API answers, one opt-in live smoke test
+  (`pytest -m live`), and a check that `pyproject.toml`, `CITATION.cff` and the
+  README citation agree on the version.
+- Tooling: uv project config, strict ruff lint/format, mypy `--strict`, ty,
+  deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
+  GitHub Actions CI and publish workflows.
+
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/dgeg-fuel-api/releases/tag/v0.1.0

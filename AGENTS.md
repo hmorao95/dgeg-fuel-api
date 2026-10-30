@@ -1,0 +1,116 @@
+# Agent guide
+
+Instructions for AI coding agents working in this repository. Human contributors
+may find it useful too.
+
+## What this is
+
+`dgeg-fuel-api` is a small, typed Python wrapper around the keyless JSON API
+behind the Portuguese DGEG fuel-price portal (precoscombustiveis.dgeg.gov.pt).
+It reads the catalogues (fuel types, brands, station types, districts,
+municipalities), searches stations and their current prices, reads one
+station's details, and downloads the daily national average prices into tidy
+pandas DataFrames, with names accepted in every filter, CSV/Excel/Parquet/JSON
+export and a python-fire CLI.
+
+Layout:
+
+- `src/dgeg_fuel/`: the package (`core.py` is the whole implementation;
+  `__init__.py` re-exports; `__main__.py` enables `python -m`).
+- `tests/`: network-mocked pytest suite (no API calls), plus one live smoke test
+  deselected by default.
+- `outputs/`: default destination for CLI extracts (contents gitignored).
+
+## Setup
+
+Managed with [uv](https://docs.astral.sh/uv/). One command:
+
+```bash
+uv sync
+```
+
+Run anything through `uv run` (the console script lives in `.venv`):
+
+```bash
+uv run dgeg-fuel fuel-types
+uv run python -m dgeg_fuel --help
+```
+
+The API needs no key.
+
+## Quality gate (must pass before every commit)
+
+CI runs exactly these; run them locally first:
+
+```bash
+uv lock --check
+uv run ruff check .
+uv run ruff format --check .
+uv run codespell src tests README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
+uv run mypy                                             # strict
+uv run ty check
+uv run pytest                                           # also checks pyproject == CITATION == README
+```
+
+`uv run pytest -m live` runs one smoke test against the real API; CI does not.
+
+Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
+wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
+
+## Conventions
+
+- **Docstrings**: verbose Google style: a summary line, an explanatory
+  paragraph, then typed `Args:` / `Returns:` / `Raises:`. Every public and most
+  private functions are documented; `interrogate` and the ruff `D`/`DOC` rules
+  enforce this. Comment non-obvious lines.
+- **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
+  `from __future__ import annotations` is on.
+- **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
+  `EM`). User-facing messages are fine. API problems raise `DGEGError`; bad
+  user input (unknown names, malformed dates) raises `ValueError`.
+- **HTTP**: every request goes through the single `DGEGFuel._request` choke
+  point, which handles caching, throttling, 5xx retries and the API's
+  `{"status", "mensagem", "resultado"}` envelope ("Nenhum ..." means an empty
+  result). Tests stub `session.get`; never hit the network in tests.
+- **Portuguese**: the API's field names and values are Portuguese. Output
+  columns are English snake_case; values (fuel, brand, place names) are kept as
+  the API sends them. Portuguese words that codespell flags go in
+  `ignore-words-list` in `pyproject.toml`.
+- **Line length**: formatter targets 88; `E501` allows up to 150.
+- **Imports**: fire is imported lazily inside `main()` on purpose.
+
+## Tests
+
+- Never hit the network. Stub `session.get` with the fake session in
+  `tests/test_dgeg_fuel.py` (`_FakeSession`, `_client`), whose canned payloads
+  are copied from real API answers.
+- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- Add tests for every new behavior; keep coverage healthy.
+
+## Dependencies
+
+- Add runtime deps with `uv add <pkg>`; dev/typing deps go in the `dev`/`typing`
+  groups in `pyproject.toml`.
+- A dependency used only at runtime by pandas (e.g. `openpyxl`, `pyarrow`) must
+  be added to `[tool.deptry.per_rule_ignores] DEP002`, since it is not imported
+  directly.
+
+## Git and releases
+
+- Work on a branch (`feature/…`, `fix/…`, `chore/…`), open a PR, and squash-merge
+  once CI is green. Reference issues with `Closes #N`.
+- **Commit as the repo owner. Never add a Co-Authored-By / AI-authorship trailer
+  to commits, tags or PRs.** Do not skip hooks or bypass signing.
+- **Releasing** (SemVer): after merging to `main`,
+  1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
+     section and update the compare links at the bottom;
+  2. bump the version in **`pyproject.toml`**, **`CITATION.cff`**, the README
+     citation line, and **`uv.lock`** (`uv lock`);
+  3. commit, push, wait for CI;
+  4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
+- Publishing is automatic: a published GitHub release triggers
+  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
+  Publishing, no token). The publish job re-checks that the tag, `pyproject` and
+  `CITATION` versions all agree before uploading.

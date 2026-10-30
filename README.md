@@ -1,0 +1,144 @@
+# dgeg-fuel-api
+
+[![CI](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+A small, typed Python wrapper around the Portuguese
+[DGEG fuel-price portal](https://precoscombustiveis.dgeg.gov.pt/).
+
+Every fuel station in mainland Portugal must report its retail prices to the
+Direção-Geral de Energia e Geologia (DGEG), which publishes them on
+precoscombustiveis.dgeg.gov.pt. The site is backed by a public JSON API that
+needs no key. It returns:
+- the current price of every fuel at every station, with the station's brand,
+  type, address and coordinates;
+- each station's details: opening hours, services and payment methods;
+- the daily national average price of each fuel, with the minimum, maximum,
+  standard deviation and number of reporting stations, back to November 2008.
+
+Prices arrive as Portuguese text ("1,959 €", "2,149 €/litro"), every answer is
+wrapped in a status envelope, and the averages are paged by date. This wrapper
+handles those details:
+
+- Reads the catalogues of fuel types, brands, station types, districts and
+  municipalities.
+- Searches stations and pages through every match, returning one row per
+  station and fuel with the price as a float in euros, its unit and a parsed
+  update time.
+- Reads one station's details and price board.
+- Downloads daily national averages over any date range, with every price field
+  as a float and the station count as an integer.
+- Accepts names as well as ids in every filter (`fuels=["Gasóleo simples"]`,
+  `municipalities="Oeiras"`), matched without regard to case or accents.
+- Exports to CSV, Excel, Parquet or JSON, from Python or the command line.
+- Throttles requests, retries server errors and can cache answers on disk.
+
+## Installation
+
+```bash
+git clone https://github.com/hmorao95/dgeg-fuel-api.git
+cd dgeg-fuel-api
+uv sync
+```
+
+## Usage
+
+```python
+from dgeg_fuel import DGEGFuel
+
+dgeg = DGEGFuel()  # optional: cache_dir=".cache", requests_per_second=2
+
+# Catalogues
+dgeg.fuel_types()  # 3201 Gasolina simples 95, 2101 Gasóleo simples, ...
+dgeg.districts()
+dgeg.municipalities("Lisboa")
+
+# Current prices: one row per station and fuel, cheapest first
+oeiras = dgeg.stations(
+    fuels=["Gasóleo simples", "Gasolina simples 95"],
+    district="Lisboa",
+    municipalities="Oeiras",
+)
+oeiras[["name", "brand", "fuel", "price", "price_unit", "updated_at"]]
+
+# Filters take ids too, and combine: GALP motorway stations, every fuel
+dgeg.stations(brand="GALP", station_type=1)
+
+# One station
+station = dgeg.station(93269)  # a Station dataclass
+station.opening_hours, station.services
+dgeg.station_prices(93269)  # its price board as a DataFrame
+
+# Daily national averages
+pmd = dgeg.daily_averages(
+    ["Gasóleo simples", 3201], start="2022-01-01", end="2022-12-31"
+)
+pmd.pivot(index="date", columns="fuel", values="mean_price")
+
+# Straight to a file: any method name as the dataset
+dgeg.to_parquet("pmd.parquet", "daily_averages", fuels=2101, start="2015-06-01")
+```
+
+`stations()` returns `station_id`, `name`, `brand`, `station_type`, `fuel`,
+`price`, `price_unit`, `updated_at`, `district`, `municipality`, `address`,
+`locality`, `postal_code`, `latitude` and `longitude`.
+
+`daily_averages()` returns `date`, `fuel`, `unit`, `num_stations`, `mean_price`,
+`mean_price_before_discount`, `price_std`, `min_price`, `max_price` and
+`mean_price_4dp` (the mean to four decimals).
+
+## Command line
+
+```bash
+uv run dgeg-fuel fuel-types
+uv run dgeg-fuel districts
+uv run dgeg-fuel municipalities --district Lisboa
+uv run dgeg-fuel stations --fuels "Gasóleo simples" --district Lisboa --municipalities Oeiras
+uv run dgeg-fuel station 93269
+uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.csv
+```
+
+Every command takes `--out`. Its suffix picks the format: `.xlsx`, `.parquet`,
+`.json`, and anything else CSV. A bare filename is written under `outputs/`.
+
+## Notes on the data
+
+- **History.** The daily averages start on 2008-11-18 for the older fuel
+  grades ("Gasóleo especial", "Gasolina especial 95", "Gasolina 98", ...), but
+  report zero stations until 2009-12-21. "Gasóleo simples" and "Gasolina
+  simples 95" start in spring 2015, with full coverage from 2015-06-01. The
+  latest day is normally yesterday.
+- **Units.** Most fuels are priced per litre. Compressed and liquefied natural
+  gas are priced per kg or per m³; check `price_unit` or `unit`.
+- **Times.** `updated_at` is the station's last report, in Portuguese local time.
+- **Coverage.** The portal covers the 18 districts of mainland Portugal; the
+  Azores and Madeira are not included.
+
+## Development
+
+```bash
+uv sync
+uv run pytest               # network-mocked tests + coverage
+uv run pytest -m live       # one smoke test against the real API
+```
+
+See [AGENTS.md](AGENTS.md) for the full quality gate (ruff, codespell, deptry,
+interrogate, strict mypy, ty and pytest), which CI runs on every push. The tests
+use a fake HTTP session and never call the API.
+
+## Citation
+
+If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
+
+> Morão, H. (2026). *dgeg-fuel-api* (version 0.1.0). https://github.com/hmorao95/dgeg-fuel-api
+
+## License
+
+MIT. The price data are published by the Direção-Geral de Energia e Geologia.
+This project is not affiliated with or endorsed by DGEG.

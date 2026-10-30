@@ -1,0 +1,947 @@
+"""Unit tests for :mod:`dgeg_fuel`.
+
+The tests never touch the network: :class:`_FakeSession` stands in for
+``requests.Session`` and answers each endpoint with payloads copied from real
+DGEG API responses (trimmed to a few rows). One live smoke test, marked
+``live``, is deselected by default; run it with ``pytest -m live``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+import fire
+import pandas as pd
+import pytest
+
+from dgeg_fuel import DGEGError, DGEGFuel, Station, core
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import requests
+
+# --------------------------------------------------------------------------- #
+# Canned payloads (copied from live answers on 2026-10-26)
+# --------------------------------------------------------------------------- #
+
+
+def _ok(result: object) -> dict[str, Any]:
+    """Wrap a payload in the API's success envelope."""
+    return {"status": True, "mensagem": "sucesso", "resultado": result, "token": None}
+
+
+_NONE_FOUND = {
+    "status": False,
+    "mensagem": "Nenhum preço encontrado.",
+    "resultado": None,
+    "token": None,
+}
+
+_FUELS = [
+    {
+        "Descritivo": "Gasóleo simples",
+        "UnidadeMedida": "litro",
+        "fl_ViewWebSite": True,
+        "fl_rodoviario": True,
+        "fl_ativo": True,
+        "BackGroundColor": None,
+        "Id": 2101,
+    },
+    {
+        "Descritivo": "Gasóleo de aquecimento",
+        "UnidadeMedida": "litro",
+        "fl_ViewWebSite": True,
+        "fl_rodoviario": False,
+        "fl_ativo": True,
+        "BackGroundColor": None,
+        "Id": 2155,
+    },
+    {
+        "Descritivo": "Gasolina simples 95",
+        "UnidadeMedida": "litro",
+        "fl_ViewWebSite": True,
+        "fl_rodoviario": True,
+        "fl_ativo": True,
+        "BackGroundColor": None,
+        "Id": 3201,
+    },
+    {
+        "Descritivo": "GNC (gás natural comprimido) - €/kg",
+        "UnidadeMedida": "kg",
+        "fl_ViewWebSite": True,
+        "fl_rodoviario": True,
+        "fl_ativo": True,
+        "BackGroundColor": None,
+        "Id": 1143,
+    },
+]
+_BRANDS = [
+    {"Descritivo": "AUCHAN", "Id": 5},
+    {"Descritivo": "BP", "Id": 11},
+    {"Descritivo": "GALP", "Id": 29},
+    {"Descritivo": "PRIO", "Id": 56},
+]
+_STATION_TYPES = [
+    {"Descritivo": "Área comercial (Hipermercados)", "Id": 2},
+    {"Descritivo": "Auto-estrada", "Id": 1},
+    {"Descritivo": "Outro", "Id": 3},
+]
+_DISTRICTS = [
+    {"Descritivo": "Aveiro", "Id": 1},
+    {"Descritivo": "Lisboa", "Id": 11},
+    {"Descritivo": "Porto", "Id": 13},
+]
+_MUNICIPALITIES = [
+    {
+        "Descritivo": "Oeiras",
+        "IdDistrito": 11,
+        "Distrito": {"Descritivo": "Lisboa", "Id": 11},
+        "Id": 161,
+    },
+    {
+        "Descritivo": "Lisboa",
+        "IdDistrito": 11,
+        "Distrito": {"Descritivo": "Lisboa", "Id": 11},
+        "Id": 156,
+    },
+    {
+        "Descritivo": "Porto",
+        "IdDistrito": 13,
+        "Distrito": {"Descritivo": "Porto", "Id": 13},
+        "Id": 182,
+    },
+]
+
+_STATION_ROWS = [
+    {
+        "Id": 93269,
+        "Nome": "AUCHAN Paço de Arcos",
+        "TipoPosto": "Área comercial (Hipermercados)",
+        "Municipio": "Oeiras",
+        "Preco": "1,959 €",
+        "Marca": "AUCHAN",
+        "Combustivel": "Gasolina simples 95",
+        "DataAtualizacao": "2026-10-26 09:20",
+        "Distrito": "Lisboa",
+        "Morada": "Estrada Paço de Arcos Lote 2",
+        "Localidade": "Paço de Arcos",
+        "CodPostal": "2770-129",
+        "Latitude": 38.70494,
+        "Longitude": -9.293772,
+        "Quantidade": 3,
+    },
+    {
+        "Id": 94254,
+        "Nome": "PRIO Paço de Arcos",
+        "TipoPosto": "Outro",
+        "Municipio": "Oeiras",
+        "Preco": "1,969 €",
+        "Marca": "PRIO",
+        "Combustivel": "Gasolina simples 95",
+        "DataAtualizacao": "2026-10-26 09:35",
+        "Distrito": "Lisboa",
+        "Morada": "Rua Calvet Magalhães, 145A",
+        "Localidade": "Paço de Arcos",
+        "CodPostal": "2770-228",
+        "Latitude": 38.710697,
+        "Longitude": -9.289212,
+        "Quantidade": 3,
+    },
+    {
+        "Id": 93269,
+        "Nome": "AUCHAN Paço de Arcos",
+        "TipoPosto": "Área comercial (Hipermercados)",
+        "Municipio": "Oeiras",
+        "Preco": "2,149 €",
+        "Marca": "AUCHAN",
+        "Combustivel": "Gasóleo simples",
+        "DataAtualizacao": "2026-10-26 09:20",
+        "Distrito": "Lisboa",
+        "Morada": "Estrada Paço de Arcos Lote 2",
+        "Localidade": "Paço de Arcos",
+        "CodPostal": "2770-129",
+        "Latitude": 38.70494,
+        "Longitude": -9.293772,
+        "Quantidade": 3,
+    },
+]
+
+_STATION_DETAIL = {
+    "Nome": "AUCHAN Paço de Arcos",
+    "Marca": "AUCHAN",
+    "Utilizacao": "Pública",
+    "TipoPosto": "Área comercial (Hipermercados)",
+    "Morada": {
+        "Distrito": "Lisboa",
+        "Municipio": "Oeiras",
+        "Morada": "Estrada Paço de Arcos Lote 2",
+        "Localidade": "Paço de Arcos",
+        "CodPostal": "2770-129",
+        "Latitude": 38.70494,
+        "Longitude": -9.293772,
+        "Sentido": None,
+    },
+    "HorarioPosto": {
+        "DiasUteis": "Aberto 24 horas",
+        "Sabado": "Aberto 24 horas",
+        "Domingo": "Aberto 24 horas",
+        "Feriado": "Aberto 24 horas",
+    },
+    "Servicos": [
+        {"Descritivo": "Calibragem de pneus", "FicheiroLogo": "CalibPNEU.gif"}
+    ],
+    "MeiosPagamento": [
+        {"Descritivo": "Dinheiro", "FicheiroLogo": "202105141019152705.gif"}
+    ],
+    "Combustiveis": [
+        {
+            "TipoCombustivel": "Gasóleo simples",
+            "Preco": "2,149 €/litro",
+            "DataAtualizacao": "2026-10-26 09:20",
+        },
+        {
+            "TipoCombustivel": "Gasolina simples 95",
+            "Preco": "1,959 €/litro",
+            "DataAtualizacao": "2026-10-26 09:20",
+        },
+        {
+            "TipoCombustivel": "GNC (gás natural comprimido) - €/kg",
+            "Preco": "2,108 €/kg",
+            "DataAtualizacao": "2026-10-26 04:35",
+        },
+    ],
+    "OutrosServicos": None,
+    "Observacoes": "-",
+}
+_UNKNOWN_STATION = dict.fromkeys(_STATION_DETAIL, None) | {"Observacoes": "-"}
+
+
+def _pmd_row(day: str, fuel: str, mean: str) -> dict[str, Any]:
+    """Return one PMD row shaped like the API's."""
+    return {
+        "Data": day,
+        "TipoCombustivel": fuel,
+        "UnidadeMedida": "litro",
+        "NumPostos": 1703,
+        "PrecoMedio": f"{mean} €",
+        "PrecoMedioSDesc": "2,232 €",
+        "DescPadrao": "0,069 €",
+        "PrecoMin": "1,949 €",
+        "PrecoMax": "2,449 €",
+        "PrecoMedioC4": f"{mean}3 €",
+    }
+
+
+# Three days, two fuels: with a page size of 2 dates this takes two pages.
+_PMD_PAGES = {
+    "1": [
+        _pmd_row("2026-10-23", "Gasóleo simples", "2,175"),
+        _pmd_row("2026-10-23", "Gasolina simples 95", "2,094"),
+        _pmd_row("2026-10-24", "Gasóleo simples", "2,174"),
+        _pmd_row("2026-10-24", "Gasolina simples 95", "2,092"),
+    ],
+    "2": [
+        _pmd_row("2026-10-25", "Gasóleo simples", "2,174"),
+        _pmd_row("2026-10-25", "Gasolina simples 95", "2,091"),
+    ],
+}
+
+# --------------------------------------------------------------------------- #
+# A fake requests.Session
+# --------------------------------------------------------------------------- #
+
+
+class _FakeResponse:
+    """The parts of ``requests.Response`` the client reads."""
+
+    def __init__(
+        self,
+        status_code: int,
+        body: object,
+        content_type: str = "application/json; charset=utf-8",
+    ) -> None:
+        """Store the status, the body (JSON-able or raw text) and its type."""
+        self.status_code = status_code
+        self.text = body if isinstance(body, str) else json.dumps(body)
+        self.headers = {"Content-Type": content_type}
+        self.reason = "Bad Request" if status_code >= 400 else "OK"
+
+    def json(self) -> Any:  # ruff: ignore[any-type] - mirrors requests.Response.json
+        """Decode the body, raising ``ValueError`` like requests does."""
+        return json.loads(self.text)
+
+
+def _default_routes() -> dict[str, Callable[[dict[str, str]], _FakeResponse]]:
+    """Answer every endpoint the way the real API did."""
+
+    def stations(params: dict[str, str]) -> _FakeResponse:
+        # Two rows per page; filter on fuel ids like the API does.
+        rows = _STATION_ROWS
+        if params.get("idsTiposComb") == "2101":
+            rows = [
+                r | {"Quantidade": 1}
+                for r in rows
+                if r["Combustivel"] == "Gasóleo simples"
+            ]
+        if params.get("idMarca") == "99":
+            return _FakeResponse(
+                200, {**_NONE_FOUND, "mensagem": "Nenhum posto encontrado."}
+            )
+        size = int(params["qtdPorPagina"])
+        start = (int(params["pagina"]) - 1) * size
+        page = rows[start : start + size]
+        return _FakeResponse(
+            200,
+            _ok(page)
+            if page
+            else {**_NONE_FOUND, "mensagem": "Nenhum posto encontrado."},
+        )
+
+    def detail(params: dict[str, str]) -> _FakeResponse:
+        if params["id"] == "93269":
+            return _FakeResponse(200, _ok(_STATION_DETAIL))
+        return _FakeResponse(200, _ok(_UNKNOWN_STATION))
+
+    def municipalities(params: dict[str, str]) -> _FakeResponse:
+        wanted = params.get("idDistrito")
+        rows = [
+            m for m in _MUNICIPALITIES if not wanted or str(m["IdDistrito"]) == wanted
+        ]
+        return _FakeResponse(200, _ok(rows))
+
+    def pmd(params: dict[str, str]) -> _FakeResponse:
+        rows = _PMD_PAGES.get(params["pagina"])
+        return _FakeResponse(200, _ok(rows) if rows else _NONE_FOUND)
+
+    return {
+        "GetTiposCombustiveis": lambda _p: _FakeResponse(200, _ok(_FUELS)),
+        "GetMarcas": lambda _p: _FakeResponse(200, _ok(_BRANDS)),
+        "GetTiposPostos": lambda _p: _FakeResponse(200, _ok(_STATION_TYPES)),
+        "GetDistritos": lambda _p: _FakeResponse(200, _ok(_DISTRICTS)),
+        "GetMunicipios": municipalities,
+        "PesquisarPostos": stations,
+        "GetDadosPosto": detail,
+        "PMD": pmd,
+    }
+
+
+class _FakeSession:
+    """Serve canned responses by endpoint and record every request."""
+
+    def __init__(
+        self, routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] | None = None
+    ) -> None:
+        """Keep the routing table: endpoint name -> handler of the query."""
+        self.routes = routes or _default_routes()
+        self.calls: list[tuple[str, dict[str, str]]] = []
+        self.headers: dict[str, str] = {}
+
+    def get(self, url: str, params: dict[str, str], **_kwargs: Any) -> _FakeResponse:
+        """Dispatch on the endpoint name; unknown paths get the HTML redirect."""
+        endpoint = url.removeprefix(core._BASE_URL)
+        self.calls.append((endpoint, params))
+        handler = self.routes.get(endpoint)
+        if handler is None:
+            return _FakeResponse(301, "<html>Moved</html>", "text/html")
+        return handler(params)
+
+
+def _client(
+    tmp_path: Path | None = None,
+    routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] | None = None,
+) -> tuple[DGEGFuel, _FakeSession]:
+    """Build a client wired to a fake session (no throttle; cache when a path is given)."""
+    session = _FakeSession(routes)
+    client = DGEGFuel(
+        requests_per_second=None,
+        cache_dir=tmp_path,
+        backoff=0.0,
+        session=cast("requests.Session", session),
+    )
+    return client, session
+
+
+def _endpoints(session: _FakeSession) -> list[str]:
+    """Return the endpoints a fake session was asked for, in order."""
+    return [endpoint for endpoint, _ in session.calls]
+
+
+# --------------------------------------------------------------------------- #
+# Parsing helpers
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1,959 €", (1.959, None)),
+        ("2,149 €/litro", (2.149, "litro")),
+        ("3,124 €/kg", (3.124, "kg")),
+        ("1.234,5 €", (1234.5, None)),
+        ("0.5", (0.5, None)),
+        ("-", (None, None)),
+        ("1,2,3 €", (None, None)),
+        (None, (None, None)),
+        ("", (None, None)),
+    ],
+)
+def test_parse_price(text: object, expected: tuple[float | None, str | None]) -> None:
+    """Portuguese price text becomes a float in euros and a unit."""
+    assert core._parse_price(text) == expected
+
+
+def test_normalise_ignores_case_accents_and_spaces() -> None:
+    """Names match regardless of case, accents and repeated spaces."""
+    assert core._normalise("  GASOLEO   simples ") == core._normalise("Gasóleo simples")
+
+
+def test_as_list_flattens_fire_shapes() -> None:
+    """Scalars, comma-separated strings and tuples all become flat lists."""
+    assert core._as_list(None) == []
+    assert core._as_list(3201) == [3201]
+    assert core._as_list("3201, 2101,") == ["3201", "2101"]
+    assert core._as_list((3201, "Gasóleo simples")) == [3201, "Gasóleo simples"]
+
+
+def test_to_date() -> None:
+    """Dates parse from ISO text, pass through, and reject garbage."""
+    default = dt.date(2026, 1, 1)
+    assert core._to_date(None, default) == default
+    assert core._to_date("2026-10-19", default) == dt.date(2026, 10, 19)
+    assert core._to_date(
+        dt.datetime(2026, 2, 3, 4, 5, tzinfo=dt.timezone.utc), default
+    ) == dt.date(2026, 2, 3)
+    assert core._to_date(dt.date(2025, 5, 6), default) == dt.date(2025, 5, 6)
+    with pytest.raises(ValueError, match="ISO date"):
+        core._to_date("19/10/2026", default)
+
+
+# --------------------------------------------------------------------------- #
+# The _request choke point
+# --------------------------------------------------------------------------- #
+
+
+def test_default_session_sends_browser_user_agent() -> None:
+    """A client-built session carries the browser-like User-Agent."""
+    client = DGEGFuel()
+    assert str(client.session.headers["User-Agent"]).startswith("Mozilla/5.0")
+    assert client.cache_dir is None
+
+
+def test_request_unwraps_envelope_and_no_result() -> None:
+    """``resultado`` comes back; "Nenhum ..." becomes ``None``."""
+    client, _ = _client()
+    assert client._request("GetDistritos") == _DISTRICTS
+    assert client._request("PMD", {"pagina": 99}) is None
+
+
+def test_request_raises_on_status_false() -> None:
+    """A false status with any other message raises DGEGError."""
+    routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] = {
+        "X": lambda _p: _FakeResponse(
+            200, {"status": False, "mensagem": "Erro interno", "resultado": None}
+        )
+    }
+    client, _ = _client(routes=routes)
+    with pytest.raises(DGEGError, match="Erro interno"):
+        client._request("X")
+
+
+def test_request_raises_on_html_redirect() -> None:
+    """Unknown paths answer with an HTML 301, reported as non-JSON."""
+    client, _ = _client()
+    with pytest.raises(DGEGError, match="non-JSON answer for Nope"):
+        client._request("Nope")
+
+
+def test_request_raises_on_http_error_with_message() -> None:
+    """An HTTP 400 carries the API's ``Message`` into the error."""
+    routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] = {
+        "GetDadosPosto": lambda _p: _FakeResponse(
+            400, {"Message": "The request is invalid."}
+        )
+    }
+    client, _ = _client(routes=routes)
+    with pytest.raises(DGEGError, match=r"HTTP 400\): The request is invalid"):
+        client._request("GetDadosPosto", {"id": "abc"})
+
+
+def test_request_raises_on_json_without_envelope() -> None:
+    """JSON lacking ``status`` is not a valid answer."""
+    routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] = {
+        "X": lambda _p: _FakeResponse(200, {"Message": "odd"})
+    }
+    client, _ = _client(routes=routes)
+    with pytest.raises(DGEGError, match="odd"):
+        client._request("X")
+
+
+def test_request_retries_server_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """5xx answers are retried with doubling waits, then succeed."""
+    answers = [
+        _FakeResponse(503, "busy", "text/plain"),
+        _FakeResponse(502, "busy", "text/plain"),
+        _FakeResponse(200, _ok([])),
+    ]
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    client, session = _client(routes={"X": lambda _p: answers.pop(0)})
+    client.backoff = 0.5
+    assert client._request("X") == []
+    assert len(session.calls) == 3
+    assert sleeps == [0.5, 1.0]
+
+
+def test_request_gives_up_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A persistent 5xx surfaces as DGEGError once retries run out."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    client, session = _client(
+        routes={"X": lambda _p: _FakeResponse(500, "boom", "text/plain")}
+    )
+    with pytest.raises(DGEGError, match="HTTP 500"):
+        client._request("X")
+    assert len(session.calls) == client.max_retries + 1
+
+
+def test_request_caches_answers_with_ttl(tmp_path: Path) -> None:
+    """A fresh cached answer skips the network; a stale one is refetched."""
+    client, session = _client(tmp_path)
+    client._request("GetDistritos")
+    client._request("GetDistritos")
+    assert len(session.calls) == 1
+    for file in tmp_path.glob("*.json"):
+        os.utime(file, (0, 0))
+    client._request("GetDistritos")
+    assert len(session.calls) == 2
+
+
+def test_throttle_waits_between_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a rate cap, the client sleeps out the remaining interval."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(time, "monotonic", lambda: 100.0)
+    client = DGEGFuel(
+        requests_per_second=4, session=cast("requests.Session", _FakeSession())
+    )
+    client._last_request_monotonic = 100.0
+    client._throttle()
+    assert sleeps == [0.25]
+
+
+# --------------------------------------------------------------------------- #
+# Catalogues and name resolution
+# --------------------------------------------------------------------------- #
+
+
+def test_fuel_types() -> None:
+    """Fuel types come back sorted by id with English columns and booleans."""
+    client, _ = _client()
+    frame = client.fuel_types()
+    assert list(frame.columns) == [
+        "id",
+        "name",
+        "unit",
+        "show_on_website",
+        "road_fuel",
+        "active",
+        "background_color",
+    ]
+    assert frame["id"].tolist() == [1143, 2101, 2155, 3201]
+    assert not frame.loc[frame["id"] == 2155, "road_fuel"].item()
+    assert frame.loc[frame["id"] == 1143, "unit"].item() == "kg"
+
+
+def test_id_name_catalogues_are_memoised() -> None:
+    """Brands, station types and districts are read once per client."""
+    client, session = _client()
+    assert client.brands()["name"].tolist() == ["AUCHAN", "BP", "GALP", "PRIO"]
+    assert client.station_types()["id"].tolist() == [1, 2, 3]
+    assert client.districts().loc[1, "name"] == "Lisboa"
+    client.districts()
+    assert _endpoints(session).count("GetDistritos") == 1
+
+
+def test_municipalities_all_and_by_district_name() -> None:
+    """All municipalities, or one district's, resolved from its name."""
+    client, session = _client()
+    everything = client.municipalities()
+    assert len(everything) == 3
+    assert list(everything.columns) == ["id", "name", "district_id", "district"]
+    lisboa = client.municipalities("lisboa")
+    assert set(lisboa["name"]) == {"Lisboa", "Oeiras"}
+    assert session.calls[-1] == ("GetMunicipios", {"idDistrito": "11"})
+
+
+def test_resolve_names_and_ids() -> None:
+    """Ids pass through; names match case- and accent-insensitively."""
+    client, session = _client()
+    assert client._resolve([3201, "2101", "GASOLEO SIMPLES"], "fuel") == [3201, 2101]
+    assert client._resolve(None, "fuel") == []
+    assert client._resolve_one("galp", "brand") == 29
+    assert client._resolve_one(None, "brand") is None
+    assert client._resolve_one("Auto-estrada", "station type") == 1
+    assert _endpoints(session).count("GetTiposCombustiveis") == 1
+
+
+def test_resolve_unknown_name_raises() -> None:
+    """An unknown name raises a ValueError listing known names."""
+    client, _ = _client()
+    with pytest.raises(
+        ValueError,
+        match=r"Unknown fuel 'Hidrogénio'\. Known names include: .*Gasóleo simples",
+    ):
+        client._resolve("Hidrogénio", "fuel")
+
+
+def test_resolve_one_rejects_several() -> None:
+    """Single-valued filters reject more than one id."""
+    client, _ = _client()
+    with pytest.raises(ValueError, match="Expected one district"):
+        client._resolve_one("1,11", "district")
+
+
+# --------------------------------------------------------------------------- #
+# Stations
+# --------------------------------------------------------------------------- #
+
+
+def test_stations_pages_and_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every page is fetched; prices, units and times are parsed."""
+    monkeypatch.setattr(core, "_STATION_PAGE", 2)
+    client, session = _client()
+    frame = client.stations(
+        fuels=["Gasolina simples 95", 2101], district="Lisboa", municipalities="Oeiras"
+    )
+    assert [p["pagina"] for e, p in session.calls if e == "PesquisarPostos"] == [
+        "1",
+        "2",
+    ]
+    query = next(p for e, p in session.calls if e == "PesquisarPostos")
+    assert query["idsTiposComb"] == "3201,2101"
+    assert query["idDistrito"] == "11"
+    assert query["idsMunicipios"] == "161"
+    assert not query["idMarca"]
+    assert len(frame) == 3
+    assert frame.columns[:8].tolist() == [
+        "station_id",
+        "name",
+        "brand",
+        "station_type",
+        "fuel",
+        "price",
+        "price_unit",
+        "updated_at",
+    ]
+    assert frame["price"].dtype == "float64"
+    cheapest = frame[frame["fuel"] == "Gasolina simples 95"].iloc[0]
+    assert cheapest["price"] == pytest.approx(1.959)
+    assert cheapest["price_unit"] == "litro"
+    assert cheapest["updated_at"] == pd.Timestamp("2026-10-26 09:20")
+    assert frame["station_id"].dtype == "int64"
+
+
+def test_stations_stops_at_quantidade() -> None:
+    """A short page ends the loop without asking for another."""
+    client, session = _client()
+    frame = client.stations(fuels="Gasóleo simples")
+    assert frame["fuel"].unique().tolist() == ["Gasóleo simples"]
+    assert _endpoints(session).count("PesquisarPostos") == 1
+
+
+def test_stations_municipality_names_without_district() -> None:
+    """Without a district, municipality names resolve nationally."""
+    client, session = _client()
+    client.stations(municipalities=["Oeiras", "Porto"])
+    query = next(p for e, p in session.calls if e == "PesquisarPostos")
+    assert query["idsMunicipios"] == "161,182"
+
+
+def test_stations_none_found_is_empty() -> None:
+    """No station found yields an empty frame with the usual columns."""
+    client, _ = _client()
+    frame = client.stations(brand=99)
+    assert frame.empty
+    assert "price_unit" in frame.columns
+
+
+# --------------------------------------------------------------------------- #
+# One station
+# --------------------------------------------------------------------------- #
+
+
+def test_station_details() -> None:
+    """GetDadosPosto becomes a Station with parsed prices."""
+    client, _ = _client()
+    info = client.station(93269)
+    assert isinstance(info, Station)
+    assert info.name == "AUCHAN Paço de Arcos"
+    assert info.municipality == "Oeiras"
+    assert info.opening_hours["sunday"] == "Aberto 24 horas"
+    assert info.services == ["Calibragem de pneus"]
+    assert info.payment_methods == ["Dinheiro"]
+    assert info.notes is None
+    assert info.prices[2]["price"] == pytest.approx(2.108)
+    assert info.prices[2]["price_unit"] == "kg"
+
+
+def test_station_unknown_id_raises() -> None:
+    """An all-null answer means the id does not exist."""
+    client, _ = _client()
+    with pytest.raises(ValueError, match="No station with id 1"):
+        client.station(1)
+
+
+def test_station_prices_frame() -> None:
+    """The price board comes back as a tidy frame."""
+    client, _ = _client()
+    frame = client.station_prices(93269)
+    assert frame.columns.tolist() == [
+        "station_id",
+        "fuel",
+        "price",
+        "price_unit",
+        "updated_at",
+    ]
+    assert frame["price"].tolist() == pytest.approx([2.149, 1.959, 2.108])
+    assert pd.api.types.is_datetime64_any_dtype(frame["updated_at"])
+
+
+# --------------------------------------------------------------------------- #
+# Daily averages
+# --------------------------------------------------------------------------- #
+
+
+def test_daily_averages_pages_by_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pages hold N dates; paging stops at a page with fewer."""
+    monkeypatch.setattr(core, "_PMD_PAGE", 2)
+    client, session = _client()
+    frame = client.daily_averages(
+        [3201, "Gasóleo simples"], start="2026-10-19", end=dt.date(2026, 10, 26)
+    )
+    pmd_calls = [p for e, p in session.calls if e == "PMD"]
+    assert [p["pagina"] for p in pmd_calls] == ["1", "2"]
+    assert pmd_calls[0]["dataIni"] == "2026-10-19"
+    assert pmd_calls[0]["dataFim"] == "2026-10-26"
+    assert pmd_calls[0]["idsTiposComb"] == "3201,2101"
+    assert len(frame) == 6
+    assert frame["date"].min() == pd.Timestamp("2026-10-23")
+    assert frame["num_stations"].dtype == "int64"
+    first = frame[frame["fuel"] == "Gasóleo simples"].iloc[0]
+    assert first["mean_price"] == pytest.approx(2.175)
+    assert first["mean_price_4dp"] == pytest.approx(2.1753)
+    assert first["price_std"] == pytest.approx(0.069)
+    assert first["mean_price_before_discount"] == pytest.approx(2.232)
+    assert first["min_price"] == pytest.approx(1.949)
+    assert first["max_price"] == pytest.approx(2.449)
+    for col in core._PMD_PRICES:
+        assert frame[col].dtype == "float64"
+
+
+def test_daily_averages_stops_on_no_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full last page is followed by a "Nenhum" page, which ends the loop."""
+    monkeypatch.setattr(core, "_PMD_PAGE", 1)
+    routes = _default_routes()
+    pages = {"1": [_pmd_row("2026-10-25", "Gasóleo simples", "2,174")]}
+    routes["PMD"] = lambda p: _FakeResponse(
+        200, _ok(pages[p["pagina"]]) if p["pagina"] in pages else _NONE_FOUND
+    )
+    client, session = _client(routes=routes)
+    frame = client.daily_averages(2101, start="2026-10-25", end="2026-10-25")
+    assert len(frame) == 1
+    assert _endpoints(session).count("PMD") == 2
+
+
+def test_daily_averages_defaults_and_empty() -> None:
+    """Default range is the last 30 days; no rows gives an empty frame."""
+    routes = _default_routes()
+    routes["PMD"] = lambda _p: _FakeResponse(200, _NONE_FOUND)
+    client, session = _client(routes=routes)
+    frame = client.daily_averages()
+    assert frame.empty
+    assert "mean_price" in frame.columns
+    query = session.calls[-1][1]
+    span = dt.date.fromisoformat(query["dataFim"]) - dt.date.fromisoformat(
+        query["dataIni"]
+    )
+    assert span.days == 30
+    assert not query["idsTiposComb"]
+
+
+def test_daily_averages_rejects_reversed_range() -> None:
+    """A start after the end is a user error."""
+    client, _ = _client()
+    with pytest.raises(ValueError, match="after end"):
+        client.daily_averages(start="2026-10-26", end="2026-10-01")
+
+
+# --------------------------------------------------------------------------- #
+# Writers
+# --------------------------------------------------------------------------- #
+
+
+def test_writers(tmp_path: Path) -> None:
+    """Each writer fetches the named dataset and writes the file."""
+    client, _ = _client()
+    csv = client.to_csv(tmp_path / "s.csv", "stations", fuels=3201)
+    assert pd.read_csv(csv)["price"].tolist() == pytest.approx([1.959, 1.969, 2.149])
+    client.to_excel(tmp_path / "d.xlsx", "districts")
+    client.to_parquet(
+        tmp_path / "p.parquet", "daily-averages", start="2026-10-19", end="2026-10-26"
+    )
+    assert len(pd.read_parquet(tmp_path / "p.parquet")) == 4
+    client.to_json(tmp_path / "f.json", "fuel_types")
+    assert "Gasóleo simples" in (tmp_path / "f.json").read_text("utf-8")
+
+
+def test_writers_reject_unknown_dataset(tmp_path: Path) -> None:
+    """An unknown dataset name is a ValueError."""
+    client, _ = _client()
+    with pytest.raises(ValueError, match="Unknown dataset 'prices'"):
+        client.to_csv(tmp_path / "x.csv", "prices")
+
+
+# --------------------------------------------------------------------------- #
+# CLI
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> core._Cli:
+    """A CLI facade over the fake API, run from a temporary directory."""
+    monkeypatch.chdir(tmp_path)
+    facade = core._Cli()
+    facade._dgeg = _client()[0]
+    return facade
+
+
+def test_cli_catalogues(cli: core._Cli) -> None:
+    """Catalogue commands print tables."""
+    assert "Gasolina simples 95" in fire.Fire(cli, command=["fuel-types"])
+    assert "GALP" in fire.Fire(cli, command=["brands"])
+    assert "Auto-estrada" in fire.Fire(cli, command=["station-types"])
+    assert "Porto" in fire.Fire(cli, command=["districts"])
+    out = fire.Fire(cli, command=["municipalities", "--district", "Lisboa"])
+    assert "Oeiras" in out
+    assert "Porto" not in out
+
+
+def test_cli_stations_and_outputs(cli: core._Cli, tmp_path: Path) -> None:
+    """The stations command prints or writes every format under outputs/."""
+    out = fire.Fire(
+        cli,
+        command=[
+            "stations",
+            "--fuels",
+            "Gasóleo simples",
+            "--municipalities",
+            "Oeiras",
+        ],
+    )
+    assert "2.149" in out
+    for name in ("s.csv", "s.xlsx", "s.parquet", "s.json"):
+        message = fire.Fire(
+            cli, command=["stations", "--fuels", "3201,2101", "--out", name]
+        )
+        assert message.startswith("Wrote ")
+        assert (tmp_path / "outputs" / name).exists()
+    assert fire.Fire(cli, command=["stations", "--brand", "99"]) == "No rows."
+    nested = tmp_path / "sub" / "x.csv"
+    nested.parent.mkdir()
+    fire.Fire(cli, command=["districts", "--out", str(nested)])
+    assert nested.exists()
+
+
+def test_cli_station(cli: core._Cli, tmp_path: Path) -> None:
+    """The station command prints details and the price board, or writes the board."""
+    out = fire.Fire(cli, command=["station", "93269"])
+    assert out.startswith("AUCHAN Paço de Arcos (AUCHAN")
+    assert "Calibragem de pneus" in out
+    assert "2.108" in out
+    fire.Fire(cli, command=["station", "93269", "--out", "board.csv"])
+    assert pd.read_csv(tmp_path / "outputs" / "board.csv")[
+        "station_id"
+    ].unique().tolist() == [93269]
+
+
+def test_cli_daily_averages(cli: core._Cli) -> None:
+    """The daily-averages command prints the national averages."""
+    out = fire.Fire(
+        cli,
+        command=[
+            "daily-averages",
+            "--fuels",
+            "2101",
+            "--start",
+            "2026-10-19",
+            "--end",
+            "2026-10-26",
+        ],
+    )
+    assert "2026-10-24" in out
+    assert "mean_price" in out
+
+
+def test_main_turns_errors_into_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Expected errors print one line and exit with code 1."""
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        msg = "Unknown fuel 'x'"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(fire, "Fire", boom)
+    with pytest.raises(SystemExit) as exc:
+        core.main()
+    assert exc.value.code == 1
+    assert capsys.readouterr().err.strip() == "Error: Unknown fuel 'x'"
+
+
+# --------------------------------------------------------------------------- #
+# Metadata
+# --------------------------------------------------------------------------- #
+
+
+def test_version_matches_citation_and_readme() -> None:
+    """pyproject.toml, CITATION.cff and the README citation agree on the version."""
+    root = Path(__file__).resolve().parents[1]
+    pyproject = (root / "pyproject.toml").read_text("utf-8")
+    citation = (root / "CITATION.cff").read_text("utf-8")
+    readme = (root / "README.md").read_text("utf-8")
+    version = pyproject.split('version = "', 1)[1].split('"', 1)[0]
+    assert f'version: "{version}"' in citation
+    assert f"*dgeg-fuel-api* (version {version})" in readme
+
+
+# --------------------------------------------------------------------------- #
+# Live smoke test (opt in with -m live)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.live
+def test_live_smoke() -> None:
+    """The real API answers the catalogues, a station search and the averages."""
+    client = DGEGFuel()
+    fuels = client.fuel_types()
+    assert {3201, 2101} <= set(fuels["id"])
+    oeiras = client.stations(
+        fuels="Gasóleo simples", district="Lisboa", municipalities="Oeiras"
+    )
+    assert not oeiras.empty
+    assert oeiras["price"].between(0.5, 5).all()
+    end = dt.datetime.now(tz=dt.timezone.utc).date()
+    pmd = client.daily_averages(
+        [3201, 2101], start=end - dt.timedelta(days=10), end=end
+    )
+    assert set(pmd["fuel"]) == {"Gasolina simples 95", "Gasóleo simples"}
+    assert pmd["num_stations"].min() > 1000
+    first = client.daily_averages(
+        start=core.EARLIEST_DAILY_AVERAGE, end=core.EARLIEST_DAILY_AVERAGE
+    )
+    assert not first.empty

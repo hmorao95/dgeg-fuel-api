@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "dgeg-fuel-api"
+abstract: >-
+  A small Python wrapper for the API behind the Portuguese DGEG fuel-price
+  portal (precoscombustiveis.dgeg.gov.pt): current prices at every station in
+  mainland Portugal, station details and daily national average prices since
+  2008, returned as tidy pandas DataFrames.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "hfmorao@gmail.com"
+version: "0.1.0"
+date-released: "2026-10-26"
+license: MIT
+repository-code: "https://github.com/hmorao95/dgeg-fuel-api"
+url: "https://github.com/hmorao95/dgeg-fuel-api"
+keywords:
+  - dgeg
+  - portugal
+  - fuel-prices
+  - gasoline
+  - diesel
+  - api
+  - python
+references:
+  - type: data
+    title: "Preços dos Combustíveis Online"
+    authors:
+      - name: "Direção-Geral de Energia e Geologia (DGEG)"
+    url: "https://precoscombustiveis.dgeg.gov.pt/"
+    notes: "Underlying station and national average fuel prices accessed through the portal's API."
