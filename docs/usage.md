@@ -1,0 +1,188 @@
+# Usage
+
+## Catalogues, stations and daily averages
+
+Everything goes through one client, {py:class}`~dgeg_fuel.DGEGFuel`. It needs no
+key and performs no network access until you call a method.
+
+```python
+from dgeg_fuel import DGEGFuel
+
+dgeg = DGEGFuel()  # optional: cache_dir=".cache", requests_per_second=2
+
+# Catalogues
+dgeg.fuel_types()  # 3201 Gasolina simples 95, 2101 Gasóleo simples, ...
+dgeg.districts()
+dgeg.municipalities("Lisboa")
+
+# Current prices: one row per station and fuel, cheapest first
+oeiras = dgeg.stations(
+    fuels=["Gasóleo simples", "Gasolina simples 95"],
+    district="Lisboa",
+    municipalities="Oeiras",
+)
+oeiras[["name", "brand", "fuel", "price", "price_unit", "updated_at"]]
+
+# Filters take ids too, and combine: GALP motorway stations, every fuel
+dgeg.stations(brand="GALP", station_type=1)
+
+# One station
+station = dgeg.station(93269)  # a Station dataclass
+station.opening_hours, station.services
+dgeg.station_prices(93269)  # its price board as a DataFrame
+
+# Daily national averages
+pmd = dgeg.daily_averages(
+    ["Gasóleo simples", 3201], start="2022-01-01", end="2022-12-31"
+)
+pmd.pivot(index="date", columns="fuel", values="mean_price")
+```
+
+Every filter accepts names as well as ids (`fuels=["Gasóleo simples"]`,
+`municipalities="Oeiras"`), matched without regard to case or accents.
+{py:meth}`~dgeg_fuel.DGEGFuel.stations` pages through every match, and
+{py:meth}`~dgeg_fuel.DGEGFuel.station` returns a {py:class}`~dgeg_fuel.Station`.
+
+{py:meth}`~dgeg_fuel.DGEGFuel.stations` returns `station_id`, `name`, `brand`,
+`station_type`, `fuel`, `price`, `price_unit`, `updated_at`, `district`,
+`municipality`, `address`, `locality`, `postal_code`, `latitude` and
+`longitude`.
+
+{py:meth}`~dgeg_fuel.DGEGFuel.daily_averages` returns `date`, `fuel`, `unit`,
+`num_stations`, `mean_price`, `mean_price_before_discount`, `price_std`,
+`min_price`, `max_price` and `mean_price_4dp` (the mean to four decimals).
+
+## Tidy output and polars
+
+Both are opt-in; the default frames above never change.
+
+Pass `tidy=True` to `stations()`, `station_prices()` or `daily_averages()` (or
+to a writer, `update_csv`, or `--tidy` on the CLI) for the long shape shared by
+the author's other API wrappers, so DGEG prices stack with other sources:
+
+| Method | Columns |
+|---|---|
+| `daily_averages(tidy=True)` | `date`, `fuel`, `variable` (`mean_price`, `num_stations`, ...), `value`, `unit` |
+| `stations(tidy=True)`, `station_prices(tidy=True)` | `date` (the price's `updated_at`), `station_id`, `fuel`, `value`, `unit` |
+
+`date` is `datetime64[ns]` (Portuguese local time, as the API gives it), the
+dimension columns are strings, `value` is `float64` and `unit` is `EUR/litro`,
+`EUR/kg`, ... (`<NA>` for `num_stations`). Station names, brands and addresses
+are dropped; rows are sorted by the dimension columns, then `date`.
+
+`as_polars=True` on the same methods returns a `polars.DataFrame` (also with
+`tidy=True`). polars is an optional extra; see {doc}`installation`.
+
+## Export
+
+The writers take any method name as the dataset, followed by that method's
+arguments:
+
+```python
+dgeg.to_csv("oeiras.csv", "stations", municipalities="Oeiras")
+dgeg.to_excel("fuels.xlsx", "fuel_types")
+dgeg.to_parquet("pmd.parquet", "daily_averages", fuels=2101, start="2015-06-01")
+dgeg.to_json("pmd.json", "daily_averages", fuels=2101, tidy=True)
+```
+
+Parquet uses `pyarrow`, which is a dependency; `tidy=True` passes through.
+
+## Incremental updates
+
+```python
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # run daily
+dgeg.update_csv("prices.csv", "stations", municipalities="Oeiras")
+delta = dgeg.new_observations(old_frame, "daily_averages", start="2026-01-01")
+```
+
+The first run of {py:meth}`~dgeg_fuel.DGEGFuel.update_csv` writes the full
+extract; later runs upsert on the row key (`date` and `fuel` for daily
+averages; `station_id`, `fuel` and `updated_at` for station prices; the
+dimension columns plus `date` in the tidy shape), overwrite revised values,
+append new rows and keep history the new pull no longer covers. They return
+only the new or revised rows, and leave the file untouched when nothing
+changed. Station prices are a live snapshot, so their file becomes a log of
+price changes. {py:meth}`~dgeg_fuel.DGEGFuel.new_observations` is the file-free
+version (a DataFrame or CSV path in, the missing rows out). Use the same shape
+(`tidy` or not) for a given file.
+
+## Throttling, retries and caching
+
+Every request passes through one choke point that throttles, retries and
+optionally caches:
+
+- **Throttling**: at most 2 requests per second by default
+  (`requests_per_second`; `None` disables it). Cache hits are never throttled.
+- **Retries**: a server error (HTTP 5xx) is retried up to `max_retries` times
+  (default 3) with exponential back-off starting at `backoff` seconds (default
+  1, doubling each time). Each retry is logged at `WARNING`.
+- **Caching**: off by default (`cache_dir=None`). Pass a directory to cache the
+  raw JSON answers on disk; they stay fresh for `cache_ttl_hours` (default 24).
+
+```python
+dgeg = DGEGFuel(cache_dir=".cache", requests_per_second=1, max_retries=5)
+```
+
+## Logging
+
+The library logs to the `dgeg_fuel` logger and stays silent until you attach a
+handler. Requests (with their HTTP status and timing), cache hits and expiries,
+throttle sleeps and each page of a station search or daily-average download go
+out at `DEBUG`; a retried server error at `WARNING`; one summary line per fetch
+or export at `INFO`. The API takes no key, so there is nothing to redact.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("dgeg_fuel").setLevel(logging.INFO)
+```
+
+## Command line
+
+The `dgeg-fuel` command is generated with python-fire: each method is a
+subcommand and each parameter a flag.
+
+```bash
+uv run dgeg-fuel fuel-types
+uv run dgeg-fuel districts
+uv run dgeg-fuel municipalities --district Lisboa
+uv run dgeg-fuel stations --fuels "Gasóleo simples" --district Lisboa --municipalities Oeiras
+uv run dgeg-fuel station 93269
+uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.csv
+uv run dgeg-fuel daily-averages --tidy --out pmd.parquet
+uv run dgeg-fuel update-csv pmd.csv --fuels 2101          # daily averages
+uv run dgeg-fuel update-csv prices.csv --dataset stations --tidy
+```
+
+Every command takes `--out`. Its suffix picks the format: `.xlsx`, `.parquet`,
+`.json`, and anything else CSV. A bare filename is written under `outputs/`.
+
+Two logging flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run dgeg-fuel stations --fuels "Gasóleo simples" --district Lisboa --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run dgeg-fuel daily-averages --fuels 3201 --out pmd.csv --log-file dgeg.log
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the short error is printed and the
+full traceback goes to the log (visible with `--log-level debug`, always kept in
+`--log-file`).
+
+## Notes on the data
+
+- **History.** The daily averages start on 2008-11-18
+  ({py:data}`~dgeg_fuel.EARLIEST_DAILY_AVERAGE`) for the older fuel grades
+  ("Gasóleo especial", "Gasolina especial 95", "Gasolina 98", ...), but report
+  zero stations until 2009-12-21. "Gasóleo simples" and "Gasolina simples 95"
+  start in spring 2015, with full coverage from 2015-06-01. The latest day is
+  normally yesterday.
+- **Units.** Most fuels are priced per litre. Compressed and liquefied natural
+  gas are priced per kg or per m³; check `price_unit` or `unit`.
+- **Times.** `updated_at` is the station's last report, in Portuguese local time.
+- **Coverage.** The portal covers the 18 districts of mainland Portugal; the
+  Azores and Madeira are not included.

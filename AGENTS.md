@@ -20,6 +20,10 @@ Layout:
 - `tests/`: network-mocked pytest suite (no API calls), plus one live smoke test
   deselected by default.
 - `outputs/`: default destination for CLI extracts (contents gitignored).
+- `docs/`: Sphinx site (PyData theme, MyST Markdown pages, autodoc API
+  reference; `docs` dependency group). CI builds it in
+  `.github/workflows/docs.yml` and uploads the HTML as the `docs-html`
+  artifact; it is not deployed. Keep the usage page in step with the README.
 
 ## Setup
 
@@ -46,12 +50,13 @@ CI runs exactly these; run them locally first:
 uv lock --check
 uv run ruff check .
 uv run ruff format --check .
-uv run codespell src tests README.md CHANGELOG.md
+uv run codespell src tests docs README.md CHANGELOG.md
 uv run deptry src
 uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
 uv run mypy                                             # strict
 uv run ty check
 uv run pytest                                           # also checks pyproject == CITATION == README
+uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html   # docs build, warnings are errors
 ```
 
 `uv run pytest -m live` runs one smoke test against the real API; CI does not.
