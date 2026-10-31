@@ -46,6 +46,7 @@ from __future__ import annotations  # Enables modern (PEP 604 / postponed) annot
 import datetime as dt  # Default date ranges and date parsing.
 import hashlib  # Derives the on-disk cache filename from the request signature.
 import json  # Serialises the cache key and cached payloads.
+import logging  # Reports requests, cache hits, retries and progress.
 import re  # Splits price text into number and unit.
 import sys  # Writes clean CLI error messages to stderr.
 import time  # Cache freshness, throttling and retry back-off.
@@ -131,6 +132,35 @@ _PMD_PRICES = [
     "max_price",
     "mean_price_4dp",
 ]
+
+# The package logger. As a library it only emits records; the NullHandler keeps
+# them silent until an application (or the CLI, see ``_configure_logging``)
+# attaches a handler, e.g. ``logging.getLogger("dgeg_fuel").setLevel("DEBUG")``.
+_log = logging.getLogger("dgeg_fuel")
+_log.addHandler(logging.NullHandler())
+
+# Levels accepted by the CLI's ``--log-level`` flag.
+_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+# Marks the handlers the CLI installs, so reconfiguring replaces them instead of
+# stacking duplicates.
+_CLI_HANDLER_FLAG = "_dgeg_fuel_cli_handler"
+
+
+def _loggable(params: Mapping[str, str]) -> str:
+    """
+    Render request parameters for a log line, leaving out empty filters.
+
+    The client sends every filter, blank when unused (``idMarca=``); dropping
+    those keeps the line short. The API takes no key, so nothing is secret.
+
+    Args:
+        params (Mapping[str, str]): Query parameters, already as strings.
+
+    Returns:
+        str: ``name=value`` pairs joined by ``&``.
+    """
+    return "&".join(f"{k}={v}" for k, v in params.items() if v)
 
 
 class DGEGError(RuntimeError):
@@ -420,6 +450,7 @@ class DGEGFuel:
             time.monotonic() - self._last_request_monotonic
         )
         if wait > 0:
+            _log.debug("Throttling: sleeping %.3fs", wait)
             time.sleep(wait)
         self._last_request_monotonic = time.monotonic()
 
@@ -439,15 +470,32 @@ class DGEGFuel:
         """
         for attempt in range(self.max_retries + 1):
             self._throttle()
+            _log.debug("GET %s %s", endpoint, _loggable(params))
+            started = time.monotonic()
             resp = self.session.get(
                 _BASE_URL + endpoint,
                 params=dict(params),
                 timeout=self.timeout,
                 allow_redirects=False,
             )
+            _log.debug(
+                "HTTP %s for %s in %.2fs",
+                resp.status_code,
+                endpoint,
+                time.monotonic() - started,
+            )
             if resp.status_code < 500 or attempt == self.max_retries:  # ruff: ignore[magic-value-comparison] - HTTP 5xx
                 return resp
-            time.sleep(self.backoff * 2**attempt)
+            wait = self.backoff * 2**attempt
+            _log.warning(
+                "HTTP %s for %s; retry %d of %d in %.1fs",
+                resp.status_code,
+                endpoint,
+                attempt + 1,
+                self.max_retries,
+                wait,
+            )
+            time.sleep(wait)
         return resp  # pragma: no cover - the loop always returns
 
     def _request(
@@ -484,7 +532,10 @@ class DGEGFuel:
         if cache_file and cache_file.exists():
             age = time.time() - cache_file.stat().st_mtime
             if age < self.cache_ttl_seconds:
+                _log.debug("Cache hit: %s (age %.0fs)", endpoint, age)
                 payload = json.loads(cache_file.read_text("utf-8"))
+            else:
+                _log.debug("Cache expired: %s (age %.0fs)", endpoint, age)
         if payload is None:
             payload = self._fetch_envelope(endpoint, query)
             if cache_file:
@@ -801,10 +852,19 @@ class DGEGFuel:
             batch = self._request("PesquisarPostos", {**params, "pagina": page}) or []
             rows.extend(batch)
             total = int(batch[0].get("Quantidade") or 0) if batch else 0
+            _log.debug(
+                "PesquisarPostos: page %d, %d rows (%d of %d so far)",
+                page,
+                len(batch),
+                len(rows),
+                total,
+            )
             if len(batch) < _STATION_PAGE or len(rows) >= total:
                 break
             page += 1
-        return self._tidy_stations(rows)
+        frame = self._tidy_stations(rows)
+        _log.info("Fetched %d station prices in %d page(s)", len(frame), page)
+        return frame
 
     def _tidy_stations(self, rows: list[dict[str, Any]]) -> pd.DataFrame:
         """
@@ -972,10 +1032,19 @@ class DGEGFuel:
         while True:
             batch = self._request("PMD", {**params, "pagina": page}) or []
             rows.extend(batch)
+            _log.debug("PMD: page %d, %d rows (%d so far)", page, len(batch), len(rows))
             if len({r.get("Data") for r in batch}) < _PMD_PAGE:
                 break
             page += 1
-        return self._tidy_averages(rows)
+        frame = self._tidy_averages(rows)
+        _log.info(
+            "Fetched %d daily averages (%s to %s) in %d page(s)",
+            len(frame),
+            first,
+            last,
+            page,
+        )
+        return frame
 
     @staticmethod
     def _tidy_averages(rows: list[dict[str, Any]]) -> pd.DataFrame:
@@ -1051,7 +1120,9 @@ class DGEGFuel:
             Path: The path written.
         """
         path = Path(path)
-        self._frame(dataset, kwargs).to_csv(path, index=False)
+        frame = self._frame(dataset, kwargs)
+        frame.to_csv(path, index=False)
+        _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
     def to_excel(
@@ -1069,7 +1140,9 @@ class DGEGFuel:
             Path: The path written.
         """
         path = Path(path)
-        self._frame(dataset, kwargs).to_excel(path, index=False)
+        frame = self._frame(dataset, kwargs)
+        frame.to_excel(path, index=False)
+        _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
     def to_parquet(
@@ -1087,7 +1160,9 @@ class DGEGFuel:
             Path: The path written.
         """
         path = Path(path)
-        self._frame(dataset, kwargs).to_parquet(path, index=False)
+        frame = self._frame(dataset, kwargs)
+        frame.to_parquet(path, index=False)
+        _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
     def to_json(
@@ -1105,10 +1180,77 @@ class DGEGFuel:
             Path: The path written.
         """
         path = Path(path)
-        self._frame(dataset, kwargs).to_json(
-            path, orient="records", date_format="iso", force_ascii=False
-        )
+        frame = self._frame(dataset, kwargs)
+        frame.to_json(path, orient="records", date_format="iso", force_ascii=False)
+        _log.info("Wrote %d rows to %s", len(frame), path)
         return path
+
+
+def _configure_logging(level: str = "WARNING", log_file: str | None = None) -> None:
+    """
+    Attach the CLI's console (and optional file) handlers to the package logger.
+
+    Only the command line calls this; the library itself never configures
+    logging. The console handler writes colored records to stderr, so stdout
+    keeps only the command's output and can still be piped. The file handler,
+    when requested, appends every record down to DEBUG with full timestamps,
+    whatever the console level. Calling it again replaces the handlers it added
+    earlier rather than stacking duplicates.
+
+    Args:
+        level (str): Console threshold, one of ``DEBUG``, ``INFO``, ``WARNING``
+            or ``ERROR`` (case-insensitive).
+        log_file (str | None): Path of a log file to append to, or ``None`` for
+            console logging only.
+
+    Raises:
+        ValueError: If ``level`` is not one of the accepted names.
+    """
+    # Imported lazily, like fire: only the CLI needs colored output.
+    import colorlog
+
+    name = level.upper()
+    if name not in _LOG_LEVELS:
+        msg = f"log_level must be one of {', '.join(_LOG_LEVELS)}, got {level!r}."
+        raise ValueError(msg)
+    console_level = getattr(logging, name)
+
+    # Drop the handlers a previous call installed, keep anything else.
+    for handler in list(_log.handlers):
+        if getattr(handler, _CLI_HANDLER_FLAG, False):
+            _log.removeHandler(handler)
+            handler.close()
+
+    console = colorlog.StreamHandler(sys.stderr)
+    console.setLevel(console_level)
+    console.setFormatter(
+        colorlog.ColoredFormatter(
+            "%(log_color)s%(asctime)s - %(levelname)s%(reset)s %(message)s",
+            datefmt="%H:%M:%S",
+            log_colors={
+                "DEBUG": "cyan",
+                "INFO": "green",
+                "WARNING": "yellow",
+                "ERROR": "red",
+                "CRITICAL": "red,bg_white",
+            },
+        )
+    )
+    handlers: list[logging.Handler] = [console]
+
+    if log_file:
+        file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(
+            logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
+        handlers.append(file_handler)
+
+    for handler in handlers:
+        setattr(handler, _CLI_HANDLER_FLAG, True)
+        _log.addHandler(handler)
+    # The logger must pass the most verbose level any handler wants.
+    _log.setLevel(logging.DEBUG if log_file else console_level)
 
 
 class _Cli:
@@ -1119,10 +1261,25 @@ class _Cli:
     they are written to a file instead, the suffix picking the format
     (``.xlsx``, ``.parquet``, ``.json``, anything else CSV). A bare output
     filename is written into ``outputs/``.
+
+    The constructor's parameters become global flags, accepted with any
+    command: ``--log-level`` and ``--log-file``.
     """
 
-    def __init__(self) -> None:
-        """Initialise the facade; tests replace ``_dgeg`` with a mocked client."""
+    def __init__(self, log_level: str = "WARNING", log_file: str | None = None) -> None:
+        """
+        Set up CLI logging and a default :class:`DGEGFuel` client.
+
+        Tests replace the ``_dgeg`` attribute with a network-mocked client.
+
+        Args:
+            log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
+                ``WARNING`` (default, quiet) or ``ERROR``. Log lines go to
+                stderr, so command output on stdout stays clean.
+            log_file (str | None): Append a full DEBUG log with timestamps to
+                this file. A bare filename is written into ``outputs/``.
+        """
+        _configure_logging(log_level, self._resolve_out(log_file) if log_file else None)
         self._dgeg = DGEGFuel()
 
     @staticmethod
@@ -1340,6 +1497,9 @@ def main() -> None:
     try:
         fire.Fire(_Cli, name="dgeg-fuel")
     except (ValueError, DGEGError, requests.RequestException) as exc:
+        # Turn expected errors into a one-line message. The traceback still goes
+        # to the log (shown with --log-level DEBUG, always written to --log-file).
+        _log.debug("Command failed", exc_info=True)
         print(f"Error: {exc}", file=sys.stderr)  # ruff: ignore[print] - CLI error output
         raise SystemExit(1) from exc
 
