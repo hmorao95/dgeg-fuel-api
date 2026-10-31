@@ -106,6 +106,7 @@ uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.c
 
 Every command takes `--out`. Its suffix picks the format: `.xlsx`, `.parquet`,
 `.json`, and anything else CSV. A bare filename is written under `outputs/`.
+Every command also takes `--log-level` and `--log-file` (see [Logging](#logging)).
 
 ## Notes on the data
 
@@ -119,6 +120,36 @@ Every command takes `--out`. Its suffix picks the format: `.xlsx`, `.parquet`,
 - **Times.** `updated_at` is the station's last report, in Portuguese local time.
 - **Coverage.** The portal covers the 18 districts of mainland Portugal; the
   Azores and Madeira are not included.
+
+## Logging
+
+The library logs to the `dgeg_fuel` logger and stays silent until you attach a
+handler. Requests (with their HTTP status and timing), cache hits and expiries,
+throttle sleeps and each page of a station search or daily-average download go
+out at `DEBUG`; a retried server error at `WARNING`; one summary line per fetch
+or export at `INFO`. The API takes no key, so there is nothing to redact.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("dgeg_fuel").setLevel(logging.INFO)
+```
+
+On the command line, two flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run dgeg-fuel stations --fuels "Gasóleo simples" --district Lisboa --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run dgeg-fuel daily-averages --fuels 3201 --out pmd.csv --log-file dgeg.log
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the short error is printed as before
+and the full traceback goes to the log (visible with `--log-level debug`, always
+kept in `--log-file`).
 
 ## Development
 

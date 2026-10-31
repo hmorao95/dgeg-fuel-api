@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Logging: the library now logs to the `dgeg_fuel` logger (silent by default via
+  a `NullHandler`). Requests with their status and timing, cache hits and
+  expiries, throttle sleeps and each page are logged at DEBUG, retried server
+  errors at WARNING, and a summary per fetch and export at INFO.
+- CLI flags `--log-level` (colored console output on stderr, via `colorlog`) and
+  `--log-file` (appends a full DEBUG log with timestamps), accepted with any
+  command. On a failed command the traceback goes to the log.
+
 ## [0.1.0] - 2026-10-26
 
 ### Added

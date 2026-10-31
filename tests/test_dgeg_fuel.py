@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import colorlog
 import fire
 import pandas as pd
 import pytest
@@ -22,7 +25,7 @@ import pytest
 from dgeg_fuel import DGEGError, DGEGFuel, Station, core
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import requests
 
@@ -901,6 +904,199 @@ def test_main_turns_errors_into_exit_code(
         core.main()
     assert exc.value.code == 1
     assert capsys.readouterr().err.strip() == "Error: Unknown fuel 'x'"
+
+
+# --------------------------------------------------------------------------- #
+# Logging
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture(autouse=True)
+def _reset_package_logger() -> Iterator[None]:
+    """Undo any CLI logging setup a test made, so tests stay independent."""
+    yield
+    log = logging.getLogger("dgeg_fuel")
+    for handler in list(log.handlers):
+        if getattr(handler, core._CLI_HANDLER_FLAG, False):
+            log.removeHandler(handler)
+            handler.close()
+    log.setLevel(logging.NOTSET)
+
+
+def test_request_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """Each request and its status are logged at DEBUG, without blank filters."""
+    client, _ = _client()
+    with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
+        client._request("GetMunicipios", {"idDistrito": 11, "x": None})
+    assert "GET GetMunicipios idDistrito=11" in caplog.text
+    assert "x=" not in caplog.text
+    assert "HTTP 200 for GetMunicipios" in caplog.text
+
+
+def test_cache_hit_and_expiry_are_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Answers served from the disk cache, or refetched when stale, say so."""
+    client, _ = _client(tmp_path)
+    client._request("GetDistritos")
+    with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
+        client._request("GetDistritos")
+        for file in tmp_path.glob("*.json"):
+            os.utime(file, (0, 0))
+        client._request("GetDistritos")
+    assert "Cache hit: GetDistritos" in caplog.text
+    assert "Cache expired: GetDistritos" in caplog.text
+
+
+def test_retry_is_logged_as_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A retried 5xx answer is logged at WARNING with the wait."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    answers = [_FakeResponse(503, "busy", "text/plain"), _FakeResponse(200, _ok([]))]
+    client, _ = _client(routes={"X": lambda _p: answers.pop(0)})
+    with caplog.at_level(logging.WARNING, logger="dgeg_fuel"):
+        client._request("X")
+    assert "HTTP 503 for X; retry 1 of 3" in caplog.text
+
+
+def test_fetch_summaries_are_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Station searches and daily averages log each page and a summary."""
+    monkeypatch.setattr(core, "_STATION_PAGE", 2)
+    monkeypatch.setattr(core, "_PMD_PAGE", 2)
+    client, _ = _client()
+    with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
+        client.stations()
+        client.daily_averages(start="2026-10-23", end="2026-10-25")
+    assert "PesquisarPostos: page 2, 1 rows (3 of 3 so far)" in caplog.text
+    assert "Fetched 3 station prices in 2 page(s)" in caplog.text
+    assert "PMD: page 2, 2 rows (6 so far)" in caplog.text
+    assert (
+        "Fetched 6 daily averages (2026-10-23 to 2026-10-25) in 2 page(s)"
+        in caplog.text
+    )
+
+
+def test_writers_log_rows_written(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every export logs how many rows went where."""
+    client, _ = _client()
+    path = tmp_path / "d.csv"
+    with caplog.at_level(logging.INFO, logger="dgeg_fuel"):
+        client.to_csv(path, "districts")
+    assert f"Wrote 3 rows to {path}" in caplog.text
+
+
+def test_configure_logging_rejects_unknown_level() -> None:
+    """A misspelled level is a clear error, not a silent default."""
+    with pytest.raises(ValueError, match="log_level must be one of"):
+        core._configure_logging("loud")
+
+
+def test_configure_logging_does_not_stack_handlers() -> None:
+    """Reconfiguring replaces the CLI handlers instead of adding more."""
+    core._configure_logging("INFO")
+    core._configure_logging("DEBUG")
+    log = logging.getLogger("dgeg_fuel")
+    ours = [h for h in log.handlers if getattr(h, core._CLI_HANDLER_FLAG, False)]
+    assert len(ours) == 1
+    assert log.level == logging.DEBUG
+
+
+def test_configure_logging_console_goes_to_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Console log lines go to stderr so stdout stays pipeable."""
+    core._configure_logging("INFO")
+    logging.getLogger("dgeg_fuel").info("hello from the log")
+    captured = capsys.readouterr()
+    assert "hello from the log" in captured.err
+    assert "hello from the log" not in captured.out
+
+
+def _raise_runtime_error(msg: str) -> None:
+    """Raise a ``RuntimeError`` (gives the log a real traceback)."""
+    raise RuntimeError(msg)
+
+
+def test_log_file_tracebacks_have_no_color(tmp_path: Path) -> None:
+    """A traceback colored on the console is written to the file as plain text."""
+    log_file = tmp_path / "color.log"
+    core._configure_logging("DEBUG", str(log_file))
+    log = logging.getLogger("dgeg_fuel")
+    for handler in log.handlers:
+        # Force the console's colors on even though stderr is not a terminal.
+        if isinstance(handler.formatter, colorlog.ColoredFormatter):
+            handler.formatter.force_color = True
+    with pytest.raises(RuntimeError) as info:
+        _raise_runtime_error("kaboom")
+    log.debug("Command failed", exc_info=(info.type, info.value, info.tb))
+    text = log_file.read_text(encoding="utf-8")
+    assert "RuntimeError: kaboom" in text
+    assert "\x1b[" not in text
+
+
+def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
+    """The log file records DEBUG lines even when the console is quieter."""
+    log_file = tmp_path / "run.log"
+    core._configure_logging("WARNING", str(log_file))
+    logging.getLogger("dgeg_fuel").debug("detail for the file")
+    text = log_file.read_text(encoding="utf-8")
+    assert "dgeg_fuel - DEBUG - detail for the file" in text
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["--log-level", "info", "districts"],
+        ["districts", "--log-level", "info"],
+    ],
+)
+def test_cli_log_level_flag(
+    command: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--log-level works before or after the subcommand."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "DGEGFuel", lambda: _client()[0])
+    out = fire.Fire(core._Cli, command=command)
+    assert "Porto" in out
+    assert logging.getLogger("dgeg_fuel").level == logging.INFO
+    # Log lines never land on stdout.
+    assert "INFO" not in capsys.readouterr().out
+
+
+def test_cli_bare_log_file_goes_to_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare --log-file name is written under outputs/."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "DGEGFuel", lambda: _client()[0])
+    fire.Fire(core._Cli, command=["districts", "--log-file", "run.log"])
+    text = (tmp_path / "outputs" / "run.log").read_text(encoding="utf-8")
+    assert "GET GetDistritos" in text
+
+
+def test_main_writes_traceback_to_log_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On an expected error the log file keeps the full traceback."""
+    log_file = tmp_path / "dgeg.log"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "DGEGFuel", lambda: _client()[0])
+    monkeypatch.setattr(
+        sys, "argv", ["dgeg-fuel", "--log-file", str(log_file), "station", "1"]
+    )
+    with pytest.raises(SystemExit):
+        core.main()
+    text = log_file.read_text(encoding="utf-8")
+    assert "Command failed" in text
+    assert "Traceback" in text
 
 
 # --------------------------------------------------------------------------- #
