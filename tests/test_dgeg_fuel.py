@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 import colorlog
 import fire
 import pandas as pd
+import polars as pl
 import pytest
 
 from dgeg_fuel import DGEGError, DGEGFuel, Station, core
@@ -1141,3 +1142,223 @@ def test_live_smoke() -> None:
         start=core.EARLIEST_DAILY_AVERAGE, end=core.EARLIEST_DAILY_AVERAGE
     )
     assert not first.empty
+
+
+# --------------------------------------------------------------------------- #
+# Tidy output, polars and incremental updates
+# --------------------------------------------------------------------------- #
+
+
+def _string_dtyped(frame: pd.DataFrame, columns: list[str]) -> bool:
+    """Return whether every named column has the pandas string dtype."""
+    return all(isinstance(frame[c].dtype, pd.StringDtype) for c in columns)
+
+
+def test_tidy_daily_averages_melts_measures(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Daily averages: one row per date, fuel and measure (``variable``)."""
+    monkeypatch.setattr(core, "_PMD_PAGE", 2)
+    client, _ = _client()
+    frame = client.daily_averages(start="2026-10-19", end="2026-10-26", tidy=True)
+    assert frame.columns.tolist() == ["date", "fuel", "variable", "value", "unit"]
+    assert frame["date"].dtype == "datetime64[ns]"
+    assert frame["value"].dtype == "float64"
+    assert _string_dtyped(frame, ["fuel", "variable", "unit"])
+    # 3 days x 2 fuels x 7 measures.
+    assert len(frame) == 3 * 2 * len(core._PMD_MEASURES)
+    assert set(frame["variable"]) == set(core._PMD_MEASURES)
+    # Sorted by the dimensions, then date.
+    order = ["fuel", "variable", "date"]
+    expected = frame.sort_values(order, kind="stable").reset_index(drop=True)
+    pd.testing.assert_frame_equal(frame, expected)
+    stations = frame[frame["variable"] == "num_stations"]
+    assert stations["unit"].isna().all()
+    assert stations["value"].eq(1703.0).all()
+    mean = frame[
+        (frame["variable"] == "mean_price") & (frame["fuel"] == "Gasóleo simples")
+    ]
+    assert mean["unit"].unique().tolist() == ["EUR/litro"]
+    assert mean["value"].iloc[0] == pytest.approx(2.175)
+
+
+def test_tidy_stations_and_station_prices() -> None:
+    """Station prices: date is updated_at; station_id and fuel identify."""
+    client, _ = _client()
+    frame = client.stations(tidy=True)
+    assert frame.columns.tolist() == ["date", "station_id", "fuel", "value", "unit"]
+    assert frame["date"].dtype == "datetime64[ns]"
+    assert _string_dtyped(frame, ["station_id", "fuel", "unit"])
+    assert frame["station_id"].tolist() == ["93269", "93269", "94254"]
+    assert frame["unit"].tolist() == ["EUR/litro"] * 3
+    assert frame["date"].iloc[0] == pd.Timestamp("2026-10-26 09:20")
+    board = client.station_prices(93269, tidy=True)
+    # Sorted by fuel: "GNC ..." sorts before "Gasóleo ..." (upper-case N).
+    assert board["unit"].tolist() == ["EUR/kg", "EUR/litro", "EUR/litro"]
+    # The default output is unchanged.
+    assert "price" in client.stations().columns
+
+
+def test_tidy_missing_unit_is_na() -> None:
+    """A price with no unit gets <NA>."""
+    frame = pd.DataFrame(
+        {
+            "station_id": [1],
+            "fuel": ["x"],
+            "price": [1.0],
+            "price_unit": [None],
+            "updated_at": [pd.Timestamp("2026-01-01")],
+        }
+    )
+    assert core._tidy_prices(frame)["unit"].isna().all()
+
+
+def test_as_polars(monkeypatch: pytest.MonkeyPatch) -> None:
+    """as_polars gives polars frames with the same columns, tidy or not."""
+    client, _ = _client()
+    frame = client.stations(as_polars=True)
+    assert isinstance(frame, pl.DataFrame)
+    assert frame.columns == client.stations().columns.tolist()
+    tidy = client.daily_averages(
+        start="2026-10-19", end="2026-10-26", tidy=True, as_polars=True
+    )
+    assert isinstance(tidy, pl.DataFrame)
+    assert tidy.columns == ["date", "fuel", "variable", "value", "unit"]
+    board = client.station_prices(93269, as_polars=True)
+    assert isinstance(board, pl.DataFrame)
+
+    monkeypatch.setitem(sys.modules, "polars", None)
+    with pytest.raises(ImportError, match=r"dgeg-fuel-api\[polars\]"):
+        client.stations(as_polars=True)
+
+
+def test_writers_take_tidy_but_not_polars(tmp_path: Path) -> None:
+    """Tidy flows through the writers; as_polars is refused there."""
+    client, _ = _client()
+    path = client.to_parquet(tmp_path / "t.parquet", "stations", tidy=True)
+    pd.testing.assert_frame_equal(pd.read_parquet(path), client.stations(tidy=True))
+    with pytest.raises(ValueError, match="as_polars"):
+        client.to_csv(tmp_path / "x.csv", "stations", as_polars=True)
+
+
+def _pmd_routes(pages: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Routes whose PMD endpoint serves ``pages``."""
+    routes = _default_routes()
+    routes["PMD"] = lambda p: _FakeResponse(
+        200, _ok(pages[p["pagina"]]) if p["pagina"] in pages else _NONE_FOUND
+    )
+    return routes
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
+    """First run, append-only-new, revision overwrite, idempotent rerun."""
+    csv = tmp_path / "pmd.csv"
+    day1 = [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]
+    client, _ = _client(routes=_pmd_routes({"1": day1}))
+    first = client.update_csv(csv, "daily_averages", tidy=tidy)
+    assert len(first) == (len(core._PMD_MEASURES) if tidy else 1)
+
+    # A new day, plus a revised mean price for the stored day.
+    day2 = [
+        _pmd_row("2026-10-23", "Gasóleo simples", "2,185"),
+        _pmd_row("2026-10-24", "Gasóleo simples", "2,174"),
+    ]
+    client, _ = _client(routes=_pmd_routes({"1": day2}))
+    changed = client.update_csv(csv, "daily-averages", tidy=tidy)
+    # Untidy: 1 revised row + 1 new row. Tidy: mean_price and mean_price_4dp
+    # revised on the 23rd + every measure of the 24th.
+    assert len(changed) == (2 + len(core._PMD_MEASURES) if tidy else 2)
+    stored = pd.read_csv(csv)
+    assert len(stored) == (2 * len(core._PMD_MEASURES) if tidy else 2)
+    if tidy:
+        rev = stored[
+            (stored["date"] == "2026-10-23") & (stored["variable"] == "mean_price")
+        ]
+        assert rev["value"].item() == pytest.approx(2.185)
+    else:
+        assert stored["mean_price"].tolist() == pytest.approx([2.185, 2.174])
+        assert stored["num_stations"].dtype == "int64"
+
+    before = csv.read_bytes()
+    assert client.update_csv(csv, "daily_averages", tidy=tidy).empty
+    assert csv.read_bytes() == before
+
+    # A later pull covering only the 24th keeps the 23rd's history.
+    client, _ = _client(routes=_pmd_routes({"1": day2[1:]}))
+    assert client.update_csv(csv, "daily_averages", tidy=tidy).empty
+    assert csv.read_bytes() == before
+
+
+def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
+    """Station prices form a log: a new updated_at appends, ids round-trip."""
+    csv = tmp_path / "prices.csv"
+    client, _ = _client()
+    assert len(client.update_csv(csv, "stations")) == 3
+    assert client.update_csv(csv, "stations").empty
+
+    routes = _default_routes()
+    moved = [dict(r) for r in _STATION_ROWS]
+    moved[1] |= {"Preco": "1,979 €", "DataAtualizacao": "2026-10-27 08:00"}
+    routes["PesquisarPostos"] = lambda _p: _FakeResponse(200, _ok(moved))
+    client, _ = _client(routes=routes)
+    changed = client.update_csv(csv, "stations")
+    assert changed["price"].tolist() == pytest.approx([1.979])
+    stored = pd.read_csv(csv)
+    assert len(stored) == 4
+    assert stored[stored["station_id"] == 94254]["price"].tolist() == pytest.approx(
+        [1.969, 1.979]
+    )
+
+
+def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
+    """new_observations works on frames and paths; revisions are optional."""
+    routes = _pmd_routes({"1": [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]})
+    client, _ = _client(routes=routes)
+    have = client.daily_averages()
+    assert client.new_observations(have).empty
+    assert len(client.new_observations(tmp_path / "none.csv")) == 1
+    altered = have.copy()
+    altered.loc[0, "mean_price"] = 9.0
+    assert len(client.new_observations(altered)) == 1
+    assert client.new_observations(altered, include_revisions=False).empty
+    csv = tmp_path / "have.csv"
+    have.to_csv(csv, index=False)
+    assert client.new_observations(str(csv)).empty
+
+
+def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
+    """A catalogue has no time key to upsert on."""
+    client, _ = _client()
+    with pytest.raises(ValueError, match="time key"):
+        client.update_csv(tmp_path / "f.csv", "fuel_types")
+
+
+def test_cli_tidy_parquet_and_update_csv(cli: core._Cli, tmp_path: Path) -> None:
+    """--tidy, --out .parquet and update-csv through Fire."""
+    table = fire.Fire(cli, command=["stations", "--tidy"])
+    assert table.splitlines()[0].split() == [
+        "date",
+        "station_id",
+        "fuel",
+        "value",
+        "unit",
+    ]
+    out = fire.Fire(
+        cli,
+        command=["daily-averages", "--start", "2026-10-19", "--end", "2026-10-26",
+                 "--tidy", "--out", "pmd.parquet"],
+    )  # fmt: skip
+    assert out == f"Wrote {Path('outputs') / 'pmd.parquet'}"
+    assert "variable" in pd.read_parquet(tmp_path / "outputs" / "pmd.parquet").columns
+    board = fire.Fire(cli, command=["station", "93269", "--tidy", "--out", "b.csv"])
+    assert board == f"Wrote {Path('outputs') / 'b.csv'}"
+
+    status = fire.Fire(
+        cli,
+        command=["update-csv", "u.csv", "--start", "2026-10-19", "--end",
+                 "2026-10-26"],
+    )  # fmt: skip
+    assert status == f"Wrote 4 new/revised rows -> {Path('outputs') / 'u.csv'}"
+    status = fire.Fire(
+        cli, command=["update-csv", "s.csv", "--dataset", "stations", "--tidy"]
+    )
+    assert status.startswith("Wrote 3 new/revised rows")
