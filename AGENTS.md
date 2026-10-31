@@ -54,6 +54,9 @@ uv run ty check
 uv run pytest                                           # also checks pyproject == CITATION == README
 ```
 
+`uv run pytest` also enforces test coverage >= 97% (`fail_under` in
+`[tool.coverage.report]`).
+
 `uv run pytest -m live` runs one smoke test against the real API; CI does not.
 
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
