@@ -93,6 +93,56 @@ dgeg.to_parquet("pmd.parquet", "daily_averages", fuels=2101, start="2015-06-01")
 `mean_price_before_discount`, `price_std`, `min_price`, `max_price` and
 `mean_price_4dp` (the mean to four decimals).
 
+### Tidy output
+
+The outputs above are the default and do not change. Pass `tidy=True` to
+`stations()`, `station_prices()` or `daily_averages()` (or to a writer,
+`update_csv`, or `--tidy` on the CLI) for the long shape shared by the author's
+other API wrappers, so DGEG prices stack with other sources:
+
+| Method | Columns |
+|---|---|
+| `daily_averages(tidy=True)` | `date`, `fuel`, `variable` (`mean_price`, `num_stations`, ...), `value`, `unit` |
+| `stations(tidy=True)`, `station_prices(tidy=True)` | `date` (the price's `updated_at`), `station_id`, `fuel`, `value`, `unit` |
+
+`date` is `datetime64[ns]` (Portuguese local time, as the API gives it), the
+dimension columns are strings, `value` is `float64` and `unit` is
+`EUR/litro`, `EUR/kg`, ... (`<NA>` for `num_stations`). Station names,
+brands and addresses are dropped; rows are sorted by the dimension columns,
+then `date`.
+
+### Polars
+
+`as_polars=True` on the same methods returns a `polars.DataFrame` (also with
+`tidy=True`). polars is an optional extra:
+
+```bash
+uv add "dgeg-fuel-api[polars] @ git+https://github.com/hmorao95/dgeg-fuel-api.git"
+```
+
+### Incremental updates
+
+```python
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # run daily
+dgeg.update_csv("prices.csv", "stations", municipalities="Oeiras")
+delta = dgeg.new_observations(old_frame, "daily_averages", start="2026-01-01")
+```
+
+The first run writes the full extract; later runs upsert on the row key
+(`date` and `fuel` for daily averages; `station_id`, `fuel` and `updated_at`
+for station prices; the dimension columns plus `date` in the tidy shape),
+overwrite revised values, append new rows and keep history the new pull no
+longer covers. They return only the new or revised rows, and leave the file
+untouched when nothing changed. Station prices are a live snapshot, so their
+file becomes a log of price changes. `new_observations` is the file-free
+version (a DataFrame or CSV path in, the missing rows out). Use the same shape
+(`tidy` or not) for a given file.
+
+### Parquet
+
+`dgeg.to_parquet(path, dataset, **kwargs)` and `--out x.parquet` write Parquet
+(`pyarrow` is a dependency); `tidy=True` passes through.
+
 ## Command line
 
 ```bash
@@ -102,6 +152,9 @@ uv run dgeg-fuel municipalities --district Lisboa
 uv run dgeg-fuel stations --fuels "Gasóleo simples" --district Lisboa --municipalities Oeiras
 uv run dgeg-fuel station 93269
 uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.csv
+uv run dgeg-fuel daily-averages --tidy --out pmd.parquet
+uv run dgeg-fuel update-csv pmd.csv --fuels 2101          # daily averages
+uv run dgeg-fuel update-csv prices.csv --dataset stations --tidy
 ```
 
 Every command takes `--out`. Its suffix picks the format: `.xlsx`, `.parquet`,

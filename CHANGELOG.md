@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- `tidy=True` on `stations()`, `station_prices()` and `daily_averages()`: opt-in
+  long shape shared with the author's other wrappers (`date`, dimension
+  columns, `value`, `unit`; daily averages get a `variable` column for their
+  seven measures). The default output is unchanged. `tidy` also works through
+  the writers and the CLI (`--tidy`).
+- `as_polars=True` on the same methods: return a `polars.DataFrame`; polars is
+  an optional extra (`dgeg-fuel-api[polars]`).
+- `update_csv()` and `new_observations()`: incremental upserts for the daily
+  averages (keyed on date and fuel) and for station prices (keyed on station,
+  fuel and `updated_at`, so the file logs price changes), in either shape;
+  CLI `update-csv`.
+
 - Logging: the library now logs to the `dgeg_fuel` logger (silent by default via
   a `NullHandler`). Requests with their status and timing, cache hits and
   expiries, throttle sleeps and each page are logged at DEBUG, retried server

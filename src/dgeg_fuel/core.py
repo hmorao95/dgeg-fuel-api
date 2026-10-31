@@ -26,7 +26,11 @@ behind a small, typed client. Concretely, :class:`DGEGFuel`:
   * accepts names as well as ids in every filter (``fuels=["Gasóleo simples"]``),
     matched case- and accent-insensitively against the catalogues,
   * exports straight to CSV/Excel/Parquet/JSON (:meth:`~DGEGFuel.to_csv` and
-    friends), and optionally caches raw responses on disk and throttles requests.
+    friends), and optionally caches raw responses on disk and throttles requests,
+  * keeps a CSV current with incremental upserts (:meth:`~DGEGFuel.update_csv`,
+    :meth:`~DGEGFuel.new_observations`),
+  * optionally returns the tidy shape shared with the author's other API
+    wrappers (``tidy=True``) or a polars frame (``as_polars=True``).
 
 Example:
     >>> from dgeg_fuel import DGEGFuel
@@ -53,13 +57,16 @@ import time  # Cache freshness, throttling and retry back-off.
 import unicodedata  # Strips accents when matching names against the catalogues.
 from dataclasses import dataclass, field  # The Station record.
 from pathlib import Path  # Cross-platform filesystem paths for the cache/outputs.
-from typing import TYPE_CHECKING, Any  # Typing-only helpers.
+from typing import TYPE_CHECKING, Any, Literal, overload  # Typing helpers.
 
 import pandas as pd  # The core tabular data type used throughout the module.
 import requests  # HTTP client for the DGEG API.
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    # polars is an optional extra; only its type is needed at check time.
+    import polars as pl
 
 # Only the public surface is exported; helpers and the CLI facade stay private.
 __all__ = ["EARLIEST_DAILY_AVERAGE", "DGEGError", "DGEGFuel", "Station"]
@@ -797,6 +804,32 @@ class DGEGFuel:
     # ------------------------------------------------------------------ #
     # Stations
     # ------------------------------------------------------------------ #
+    @overload
+    def stations(
+        self,
+        fuels: object = ...,
+        brand: int | str | None = ...,
+        station_type: int | str | None = ...,
+        district: int | str | None = ...,
+        municipalities: object = ...,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def stations(
+        self,
+        fuels: object = ...,
+        brand: int | str | None = ...,
+        station_type: int | str | None = ...,
+        district: int | str | None = ...,
+        municipalities: object = ...,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[True],
+    ) -> pl.DataFrame: ...
+
     def stations(
         self,
         fuels: object = None,
@@ -804,7 +837,10 @@ class DGEGFuel:
         station_type: int | str | None = None,
         district: int | str | None = None,
         municipalities: object = None,
-    ) -> pd.DataFrame:
+        *,
+        tidy: bool = False,
+        as_polars: bool = False,
+    ) -> pd.DataFrame | pl.DataFrame:
         """
         Search stations and their current prices, one row per station and fuel.
 
@@ -822,14 +858,20 @@ class DGEGFuel:
             district (int | str | None): One district id or name.
             municipalities (object): Municipality ids or names; ``None`` for
                 all. Names are looked up within ``district`` when it is given.
+            tidy (bool): Return the shape shared with the author's other API
+                wrappers instead (see :func:`_tidy_prices`): ``date`` (the
+                price's ``updated_at``), ``station_id``, ``fuel``, ``value``
+                (EUR) and ``unit`` (e.g. ``EUR/litro``).
+            as_polars (bool): Return a ``polars.DataFrame`` (needs the
+                ``polars`` extra); works with ``tidy`` too.
 
         Returns:
-            pd.DataFrame: Columns ``station_id``, ``name``, ``brand``,
-            ``station_type``, ``fuel``, ``price``, ``price_unit``,
+            pd.DataFrame | pl.DataFrame: Columns ``station_id``, ``name``,
+            ``brand``, ``station_type``, ``fuel``, ``price``, ``price_unit``,
             ``updated_at`` (datetime, local time), ``district``,
             ``municipality``, ``address``, ``locality``, ``postal_code``,
-            ``latitude`` and ``longitude``. Empty (with these columns) when
-            nothing matches.
+            ``latitude`` and ``longitude`` (or the tidy shape). Empty (with
+            these columns) when nothing matches.
         """
         district_id = self._resolve_one(district, "district")
         if municipalities is not None and district_id is not None:
@@ -864,7 +906,7 @@ class DGEGFuel:
             page += 1
         frame = self._tidy_stations(rows)
         _log.info("Fetched %d station prices in %d page(s)", len(frame), page)
-        return frame
+        return _finish(_tidy_prices(frame) if tidy else frame, as_polars=as_polars)
 
     def _tidy_stations(self, rows: list[dict[str, Any]]) -> pd.DataFrame:
         """
@@ -961,28 +1003,81 @@ class DGEGFuel:
             notes=None if notes in {None, "", "-"} else notes,
         )
 
-    def station_prices(self, station_id: int) -> pd.DataFrame:
+    @overload
+    def station_prices(
+        self,
+        station_id: int,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def station_prices(
+        self,
+        station_id: int,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[True],
+    ) -> pl.DataFrame: ...
+
+    def station_prices(
+        self,
+        station_id: int,
+        *,
+        tidy: bool = False,
+        as_polars: bool = False,
+    ) -> pd.DataFrame | pl.DataFrame:
         """
         Return one station's current price board as a DataFrame.
 
         Args:
             station_id (int): The station id, as in :meth:`stations`.
+            tidy (bool): Return the shared tidy shape (as in :meth:`stations`).
+            as_polars (bool): Return a ``polars.DataFrame`` (``polars`` extra).
 
         Returns:
-            pd.DataFrame: Columns ``station_id``, ``fuel``, ``price`` (EUR),
-            ``price_unit`` and ``updated_at``.
+            pd.DataFrame | pl.DataFrame: Columns ``station_id``, ``fuel``,
+            ``price`` (EUR), ``price_unit`` and ``updated_at`` (or the tidy
+            shape).
         """
-        return _prices_frame(self.station(station_id))
+        frame = _prices_frame(self.station(station_id))
+        return _finish(_tidy_prices(frame) if tidy else frame, as_polars=as_polars)
 
     # ------------------------------------------------------------------ #
     # Daily national averages
     # ------------------------------------------------------------------ #
+    @overload
+    def daily_averages(
+        self,
+        fuels: object = ...,
+        start: str | dt.date | None = ...,
+        end: str | dt.date | None = ...,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[False] = ...,
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def daily_averages(
+        self,
+        fuels: object = ...,
+        start: str | dt.date | None = ...,
+        end: str | dt.date | None = ...,
+        *,
+        tidy: bool = ...,
+        as_polars: Literal[True],
+    ) -> pl.DataFrame: ...
+
     def daily_averages(
         self,
         fuels: object = None,
         start: str | dt.date | None = None,
         end: str | dt.date | None = None,
-    ) -> pd.DataFrame:
+        *,
+        tidy: bool = False,
+        as_polars: bool = False,
+    ) -> pd.DataFrame | pl.DataFrame:
         """
         Download the daily national average prices (``PMD``).
 
@@ -1004,13 +1099,21 @@ class DGEGFuel:
                 30 days before ``end``.
             end (str | dt.date | None): Last day, ``YYYY-MM-DD``. Defaults to
                 today.
+            tidy (bool): Return the shape shared with the author's other API
+                wrappers instead (see :func:`_tidy_daily`): ``date``,
+                ``fuel``, ``variable`` (the measure, e.g. ``mean_price`` or
+                ``num_stations``), ``value`` and ``unit`` (``EUR/litro`` for
+                prices, ``<NA>`` for ``num_stations``).
+            as_polars (bool): Return a ``polars.DataFrame`` (needs the
+                ``polars`` extra); works with ``tidy`` too.
 
         Returns:
-            pd.DataFrame: Columns ``date``, ``fuel``, ``unit``,
+            pd.DataFrame | pl.DataFrame: Columns ``date``, ``fuel``, ``unit``,
             ``num_stations`` (int), ``mean_price``,
             ``mean_price_before_discount``, ``price_std``, ``min_price``,
             ``max_price`` and ``mean_price_4dp`` (floats, EUR per unit),
-            sorted by date and fuel. Empty when nothing is published.
+            sorted by date and fuel (or the tidy shape). Empty when nothing is
+            published.
 
         Raises:
             ValueError: If ``start`` is after ``end`` or a date is malformed.
@@ -1044,7 +1147,7 @@ class DGEGFuel:
             last,
             page,
         )
-        return frame
+        return _finish(_tidy_daily(frame) if tidy else frame, as_polars=as_polars)
 
     @staticmethod
     def _tidy_averages(rows: list[dict[str, Any]]) -> pd.DataFrame:
@@ -1088,6 +1191,9 @@ class DGEGFuel:
         Raises:
             ValueError: If ``dataset`` is not one of the names above.
         """
+        if kwargs.get("as_polars"):
+            msg = "as_polars is not supported by the writers; they write pandas frames"
+            raise ValueError(msg)
         readers: dict[str, Callable[..., pd.DataFrame]] = {
             "stations": self.stations,
             "daily_averages": self.daily_averages,
@@ -1184,6 +1290,445 @@ class DGEGFuel:
         frame.to_json(path, orient="records", date_format="iso", force_ascii=False)
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
+
+    # ------------------------------------------------------------------ #
+    # Incremental update
+    # ------------------------------------------------------------------ #
+    def _fresh(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
+        """
+        Fetch a dataset that :meth:`update_csv` can key, or refuse.
+
+        Args:
+            dataset (str): ``daily_averages``, ``stations`` or
+                ``station_prices`` (dashes allowed).
+            kwargs (Mapping[str, Any]): Arguments for that method.
+
+        Returns:
+            pd.DataFrame: The fetched frame.
+
+        Raises:
+            ValueError: For a catalogue (ids and names have no time key).
+        """
+        if dataset.replace("-", "_") not in _UPDATABLE:
+            msg = (
+                f"update_csv/new_observations need a dataset with a time key; "
+                f"choose one of {', '.join(_UPDATABLE)}, not {dataset!r}"
+            )
+            raise ValueError(msg)
+        return self._frame(dataset, kwargs)
+
+    def new_observations(
+        self,
+        existing: pd.DataFrame | str | Path,
+        dataset: str = "daily_averages",
+        *,
+        include_revisions: bool = True,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """
+        Fetch only the rows missing from an already-extracted set.
+
+        The file-free building block behind :meth:`update_csv`. Given what you
+        already hold (a DataFrame or a CSV path), it fetches the dataset and
+        returns only rows whose key is not stored yet, plus (with
+        ``include_revisions``) rows whose values changed. See
+        :meth:`update_csv` for the keys.
+
+        Args:
+            existing (pd.DataFrame | str | Path): The prior extract or a CSV
+                path (a missing file counts as empty).
+            dataset (str): ``daily_averages`` (default), ``stations`` or
+                ``station_prices``.
+            include_revisions (bool): Also return revised values.
+            **kwargs (Any): Arguments for the dataset's method (``fuels``,
+                ``start``, ``end``, ``tidy``, ...). Use the shape (``tidy`` or
+                not) of ``existing``.
+
+        Returns:
+            pd.DataFrame: The missing (and optionally revised) rows.
+        """
+        fresh = self._fresh(dataset, kwargs)
+        key = _key_columns(fresh)
+        new = _select_new(
+            fresh,
+            _read_existing(existing, fresh, key),
+            key,
+            include_revisions=include_revisions,
+        )
+        _log.info(
+            "%s: %d new/revised rows versus the existing extract", dataset, len(new)
+        )
+        return new
+
+    def update_csv(self, path: str | Path, dataset: str, **kwargs: Any) -> pd.DataFrame:
+        """
+        Incrementally update a CSV with new and revised rows.
+
+        The first run (file missing) writes the full extract. Later runs read
+        the file, fetch the dataset, upsert on the row key, overwrite revised
+        values, append new rows and keep the stored history the new pull no
+        longer covers. If nothing changed the file is left untouched.
+
+        Keys: ``date`` and ``fuel`` for ``daily_averages`` (a daily time
+        series); ``station_id``, ``fuel`` and ``updated_at`` for ``stations``
+        and ``station_prices``. Station prices are a live snapshot, so for them
+        the file grows into a log of price changes: a station's new price
+        (with a new ``updated_at``) is appended next to the old one. In the
+        tidy shape the keys are the dimension columns plus ``date``
+        (``variable`` too for daily averages).
+
+        Args:
+            path (str | Path): The CSV to create or update in place.
+            dataset (str): ``daily_averages``, ``stations`` or
+                ``station_prices``.
+            **kwargs (Any): Arguments for the dataset's method (``fuels``,
+                ``start``, ``end``, ``tidy``, ...). Use the same shape on
+                every run.
+
+        Returns:
+            pd.DataFrame: The rows added or revised; empty when already up to
+            date.
+        """
+        path = Path(path)
+        fresh = self._fresh(dataset, kwargs)
+        if not path.exists():
+            fresh.to_csv(path, index=False)
+            _log.info("Created %s with %d rows", path, len(fresh))
+            return fresh
+        key = _key_columns(fresh)
+        existing = _read_existing(path, fresh, key)
+        changed = _select_new(fresh, existing, key)
+        if changed.empty:
+            _log.info("%s is already up to date", path)
+            return changed
+        # Upsert: the fresh row wins on a key collision (keep="last"), so
+        # revisions overwrite; stored rows the fresh pull lacks are kept.
+        combined = (
+            pd.concat([existing, _key_as_text(fresh, key)], ignore_index=True)
+            .drop_duplicates(subset=key, keep="last")
+            .sort_values(_sort_order(key), kind="stable")
+            .reset_index(drop=True)
+        )
+        combined.to_csv(path, index=False)
+        _log.info(
+            "Upserted %d new/revised rows into %s (%d rows total)",
+            len(changed),
+            path,
+            len(combined),
+        )
+        return changed
+
+
+# --------------------------------------------------------------------------- #
+# Tidy output, polars and incremental helpers
+# --------------------------------------------------------------------------- #
+
+# Datasets with a time key, which update_csv / new_observations can upsert.
+_UPDATABLE = ("daily_averages", "stations", "station_prices")
+
+# Measures of the daily averages, in output order, for the tidy ``variable``.
+_PMD_MEASURES = ["num_stations", *_PMD_PRICES]
+
+# Value-like columns: compared for revisions, never part of the row key.
+_VALUE_COLUMNS = frozenset({"value", "unit", "price", "price_unit", *_PMD_MEASURES})
+# Station attributes carried along with a price but not identifying it.
+_ATTRIBUTE_COLUMNS = frozenset(
+    {
+        "name",
+        "brand",
+        "station_type",
+        "district",
+        "municipality",
+        "address",
+        "locality",
+        "postal_code",
+        "latitude",
+        "longitude",
+    }
+)
+# Time columns of a key: parsed back to datetimes and sorted last.
+_TIME_COLUMNS = ("date", "updated_at")
+
+
+def _tidy_unit(unit: pd.Series[Any]) -> pd.Series[Any]:
+    """
+    Turn a per-unit label (``litro``, ``kg``) into a price unit (``EUR/litro``).
+
+    Args:
+        unit (pd.Series[Any]): The unit each price is quoted per.
+
+    Returns:
+        pd.Series[Any]: ``EUR/<unit>`` strings, ``<NA>`` where the unit is
+        missing.
+    """
+    text = unit.astype(pd.StringDtype())
+    return ("EUR/" + text).astype(pd.StringDtype())
+
+
+def _tidy_prices(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Convert a station-price frame to the tidy shape shared by the wrappers.
+
+    The shape is ``date`` (the price's ``updated_at``, local Portuguese time
+    as the API gives it, tz-naive), ``station_id`` and ``fuel`` (strings),
+    ``value`` (EUR, ``float64``) and ``unit`` (``EUR/<unit>``). Rows are
+    sorted by ``station_id``, ``fuel``, then ``date``.
+
+    Args:
+        frame (pd.DataFrame): Output of :meth:`DGEGFuel.stations` or
+            :meth:`DGEGFuel.station_prices`.
+
+    Returns:
+        pd.DataFrame: Exactly ``date, station_id, fuel, value, unit``.
+    """
+    tidy = pd.DataFrame(
+        {
+            "date": pd.to_datetime(frame["updated_at"]).astype("datetime64[ns]"),
+            "station_id": frame["station_id"].astype(str).astype(pd.StringDtype()),
+            "fuel": frame["fuel"].astype(pd.StringDtype()),
+            "value": pd.to_numeric(frame["price"], errors="coerce").astype("float64"),
+            "unit": _tidy_unit(frame["price_unit"]),
+        },
+        columns=["date", "station_id", "fuel", "value", "unit"],
+    )
+    return tidy.sort_values(["station_id", "fuel", "date"], kind="stable").reset_index(
+        drop=True
+    )
+
+
+def _tidy_daily(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Convert the daily-average frame to the tidy shape shared by the wrappers.
+
+    One call returns several measures per day and fuel, so they are melted
+    into a ``variable`` column: ``date``, ``fuel``, ``variable``, ``value``
+    (``float64``) and ``unit`` (``EUR/<unit>`` for the prices, ``<NA>`` for
+    ``num_stations``). Rows are sorted by ``fuel``, ``variable``, then
+    ``date``.
+
+    Args:
+        frame (pd.DataFrame): Output of :meth:`DGEGFuel.daily_averages`.
+
+    Returns:
+        pd.DataFrame: Exactly ``date, fuel, variable, value, unit``.
+    """
+    long = frame.melt(
+        id_vars=["date", "fuel", "unit"],
+        value_vars=_PMD_MEASURES,
+        var_name="variable",
+        value_name="value",
+    )
+    unit = _tidy_unit(long["unit"]).mask(long["variable"] == "num_stations")
+    tidy = pd.DataFrame(
+        {
+            "date": pd.to_datetime(long["date"]).astype("datetime64[ns]"),
+            "fuel": long["fuel"].astype(pd.StringDtype()),
+            "variable": long["variable"].astype(pd.StringDtype()),
+            "value": pd.to_numeric(long["value"], errors="coerce").astype("float64"),
+            "unit": unit,
+        },
+        columns=["date", "fuel", "variable", "value", "unit"],
+    )
+    return tidy.sort_values(["fuel", "variable", "date"], kind="stable").reset_index(
+        drop=True
+    )
+
+
+@overload
+def _finish(frame: pd.DataFrame, *, as_polars: Literal[False]) -> pd.DataFrame: ...
+
+
+@overload
+def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFrame: ...
+
+
+def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFrame:
+    """
+    Return ``frame``, converted to polars when asked.
+
+    Args:
+        frame (pd.DataFrame): The result.
+        as_polars (bool): Convert to a ``polars.DataFrame``.
+
+    Returns:
+        pd.DataFrame | pl.DataFrame: The frame, as pandas or polars.
+    """
+    return _as_polars(frame) if as_polars else frame
+
+
+def _as_polars(frame: pd.DataFrame) -> pl.DataFrame:
+    """
+    Convert a pandas frame to polars, importing polars only when asked.
+
+    Args:
+        frame (pd.DataFrame): The frame to convert.
+
+    Returns:
+        pl.DataFrame: The same data as a ``polars.DataFrame``.
+
+    Raises:
+        ImportError: If polars is not installed.
+    """
+    try:
+        import polars as pl  # Optional extra, imported on demand.
+    except ImportError as exc:
+        msg = 'polars is not installed; install it with pip install "dgeg-fuel-api[polars]"'
+        raise ImportError(msg) from exc
+    return pl.from_pandas(frame)
+
+
+def _key_columns(frame: pd.DataFrame) -> list[str]:
+    """
+    Return the columns that identify a row of an updatable dataset.
+
+    Everything that is not a value or unit column nor a station attribute:
+    ``date, fuel`` (daily averages), ``station_id, fuel, updated_at`` (station
+    prices), or the dimension columns plus ``date`` in the tidy shape.
+
+    Args:
+        frame (pd.DataFrame): A fetched frame.
+
+    Returns:
+        list[str]: The key columns, in frame order.
+    """
+    return [
+        str(c)
+        for c in frame.columns
+        if c not in _VALUE_COLUMNS and c not in _ATTRIBUTE_COLUMNS
+    ]
+
+
+def _sort_order(key: list[str]) -> list[str]:
+    """
+    Order key columns for sorting: dimensions first, time last.
+
+    Args:
+        key (list[str]): The key columns.
+
+    Returns:
+        list[str]: The same columns with ``date``/``updated_at`` at the end.
+    """
+    return [c for c in key if c not in _TIME_COLUMNS] + [
+        c for c in key if c in _TIME_COLUMNS
+    ]
+
+
+def _key_as_text(frame: pd.DataFrame, key: list[str]) -> pd.DataFrame:
+    """
+    Copy ``frame`` with its key in a comparable form.
+
+    Time keys become ``datetime64[ns]``; the others become text, so an id read
+    back from a CSV as an integer still matches the fresh value.
+
+    Args:
+        frame (pd.DataFrame): The frame to normalise.
+        key (list[str]): The key columns.
+
+    Returns:
+        pd.DataFrame: A normalised copy.
+    """
+    out = frame.copy()
+    for col in key:
+        if col in _TIME_COLUMNS:
+            out[col] = pd.to_datetime(out[col]).astype("datetime64[ns]")
+        else:
+            out[col] = out[col].astype(str)
+    return out
+
+
+def _read_existing(
+    existing: pd.DataFrame | str | Path, fresh: pd.DataFrame, key: list[str]
+) -> pd.DataFrame:
+    """
+    Load a prior extract (frame or CSV path) in a form comparable to ``fresh``.
+
+    Key columns are read as text and normalised by :func:`_key_as_text`; the
+    other columns get the dtypes of ``fresh`` (numbers, datetimes, strings),
+    which a CSV round-trip loses.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
+        fresh (pd.DataFrame): The fresh pull (gives the dtypes).
+        key (list[str]): The key columns.
+
+    Returns:
+        pd.DataFrame: A normalised copy; empty with ``fresh``'s columns when
+        the file is missing.
+    """
+    if isinstance(existing, (str, Path)):
+        path = Path(existing)
+        if not path.exists():
+            return fresh.iloc[0:0].copy()
+        frame = pd.read_csv(path, dtype=dict.fromkeys(key, str))
+    else:
+        frame = existing.copy()
+    for col in fresh.columns:
+        if col not in frame.columns or col in key:
+            continue
+        if pd.api.types.is_datetime64_any_dtype(fresh[col]):
+            frame[col] = pd.to_datetime(frame[col]).astype("datetime64[ns]")
+        elif pd.api.types.is_numeric_dtype(fresh[col]):
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        elif isinstance(fresh[col].dtype, pd.StringDtype):
+            frame[col] = frame[col].astype(pd.StringDtype())
+    return _key_as_text(frame, [c for c in key if c in frame.columns])
+
+
+def _same(a: pd.Series[Any], b: pd.Series[Any]) -> pd.Series[bool]:
+    """
+    Compare two aligned columns; two missing values count as equal.
+
+    Args:
+        a (pd.Series[Any]): Fresh values.
+        b (pd.Series[Any]): Stored values.
+
+    Returns:
+        pd.Series[bool]: True where the values match (or both are missing).
+    """
+    if pd.api.types.is_numeric_dtype(a) or pd.api.types.is_numeric_dtype(b):
+        a = pd.to_numeric(a, errors="coerce")
+        b = pd.to_numeric(b, errors="coerce")
+    else:
+        a = a.astype(pd.StringDtype())
+        b = b.astype(pd.StringDtype())
+    both_missing = a.isna() & b.isna()
+    return (a == b).fillna(value=False).astype(bool) | both_missing
+
+
+def _select_new(
+    fresh: pd.DataFrame,
+    existing: pd.DataFrame,
+    key: list[str],
+    *,
+    include_revisions: bool = True,
+) -> pd.DataFrame:
+    """
+    Return the rows of ``fresh`` that are new (or revised) versus ``existing``.
+
+    Args:
+        fresh (pd.DataFrame): The fresh pull.
+        existing (pd.DataFrame): The prior extract, normalised by
+            :func:`_read_existing`.
+        key (list[str]): The key columns.
+        include_revisions (bool): Also select rows whose values changed.
+
+    Returns:
+        pd.DataFrame: The subset of ``fresh`` to add or upsert.
+    """
+    if existing.empty or fresh.empty:
+        return fresh.reset_index(drop=True)
+    values = [c for c in fresh.columns if c in _VALUE_COLUMNS and c in existing.columns]
+    prior = existing[[*key, *values]].drop_duplicates(subset=key, keep="last")
+    prior = prior.rename(columns={c: f"_prev_{c}" for c in values})
+    merged = _key_as_text(fresh[[*key, *values]], key).merge(
+        prior, on=key, how="left", indicator=True
+    )
+    selected = merged["_merge"] == "left_only"
+    if include_revisions:
+        stored = ~selected
+        for col in values:
+            selected |= stored & ~_same(merged[col], merged[f"_prev_{col}"])
+    return fresh[selected.to_numpy()].reset_index(drop=True)
 
 
 class _PlainFormatter(logging.Formatter):
@@ -1429,6 +1974,7 @@ class _Cli:
         district: str | None = None,
         municipalities: Any = None,  # ruff: ignore[any-type] - Fire passes str, int or tuple
         out: str | None = None,
+        tidy: bool = False,
     ) -> str:
         """
         Search stations and their current prices.
@@ -1440,6 +1986,8 @@ class _Cli:
             district (str | None): District id or name.
             municipalities (Any): Municipality ids or names, comma-separated.
             out (str | None): Write to this file instead of printing.
+            tidy (bool): Use the shared tidy shape (``date, station_id, fuel,
+                value, unit``).
 
         Returns:
             str: The table, or a status line.
@@ -1452,21 +2000,27 @@ class _Cli:
             station_type=station_type,
             district=district,
             municipalities=municipalities,
+            tidy=bool(tidy),
         )
 
-    def station(self, station_id: int, out: str | None = None) -> str:
+    def station(
+        self, station_id: int, out: str | None = None, tidy: bool = False
+    ) -> str:
         """
         Show one station's details and prices, or write its prices to ``out``.
 
         Args:
             station_id (int): The station id.
             out (str | None): Write the price board to this file instead.
+            tidy (bool): Write the price board in the shared tidy shape.
 
         Returns:
             str: The details and price board, or a status line.
         """
         if out:
-            return self._emit("station_prices", out, station_id=station_id)
+            return self._emit(
+                "station_prices", out, station_id=station_id, tidy=bool(tidy)
+            )
         info = self._dgeg.station(station_id)
         hours = "; ".join(f"{k}: {v}" for k, v in info.opening_hours.items() if v)
         lines = [
@@ -1489,6 +2043,7 @@ class _Cli:
         start: str | None = None,
         end: str | None = None,
         out: str | None = None,
+        tidy: bool = False,
     ) -> str:
         """
         Download daily national average prices.
@@ -1498,6 +2053,8 @@ class _Cli:
             start (str | None): First day, ``YYYY-MM-DD`` (default: 30 days ago).
             end (str | None): Last day, ``YYYY-MM-DD`` (default: today).
             out (str | None): Write to this file instead of printing.
+            tidy (bool): Use the shared tidy shape (``date, fuel, variable,
+                value, unit``).
 
         Returns:
             str: The table, or a status line.
@@ -1508,7 +2065,41 @@ class _Cli:
             fuels=fuels,
             start=None if start is None else str(start),
             end=None if end is None else str(end),
+            tidy=bool(tidy),
         )
+
+    def update_csv(
+        self,
+        path: str,
+        dataset: str = "daily_averages",
+        fuels: Any = None,  # ruff: ignore[any-type] - Fire passes str, int or tuple
+        start: str | None = None,
+        end: str | None = None,
+        tidy: bool = False,
+    ) -> str:
+        """
+        Incrementally update a CSV (``dgeg-fuel update-csv PATH ...``).
+
+        Args:
+            path (str): The CSV to create or update; a bare name goes to
+                ``outputs/``.
+            dataset (str): ``daily_averages`` (default) or ``stations`` (a log
+                of price changes).
+            fuels (Any): Fuel ids or names, comma-separated; all if omitted.
+            start (str | None): First day for ``daily_averages``.
+            end (str | None): Last day for ``daily_averages``.
+            tidy (bool): Keep the file in the shared tidy shape.
+
+        Returns:
+            str: A status line with the number of rows added or revised.
+        """
+        kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
+        if dataset.replace("-", "_") == "daily_averages":
+            kwargs["start"] = None if start is None else str(start)
+            kwargs["end"] = None if end is None else str(end)
+        path = self._resolve_out(path)
+        changed = self._dgeg.update_csv(path, dataset, **kwargs)
+        return f"Wrote {len(changed):,} new/revised rows -> {path}"
 
 
 def main() -> None:
