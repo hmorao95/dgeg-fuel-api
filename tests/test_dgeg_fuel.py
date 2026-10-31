@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import colorlog
 import fire
 import pandas as pd
 import pytest
@@ -1014,6 +1015,28 @@ def test_configure_logging_console_goes_to_stderr(
     captured = capsys.readouterr()
     assert "hello from the log" in captured.err
     assert "hello from the log" not in captured.out
+
+
+def _raise_runtime_error(msg: str) -> None:
+    """Raise a ``RuntimeError`` (gives the log a real traceback)."""
+    raise RuntimeError(msg)
+
+
+def test_log_file_tracebacks_have_no_color(tmp_path: Path) -> None:
+    """A traceback colored on the console is written to the file as plain text."""
+    log_file = tmp_path / "color.log"
+    core._configure_logging("DEBUG", str(log_file))
+    log = logging.getLogger("dgeg_fuel")
+    for handler in log.handlers:
+        # Force the console's colors on even though stderr is not a terminal.
+        if isinstance(handler.formatter, colorlog.ColoredFormatter):
+            handler.formatter.force_color = True
+    with pytest.raises(RuntimeError) as info:
+        _raise_runtime_error("kaboom")
+    log.debug("Command failed", exc_info=(info.type, info.value, info.tb))
+    text = log_file.read_text(encoding="utf-8")
+    assert "RuntimeError: kaboom" in text
+    assert "\x1b[" not in text
 
 
 def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
