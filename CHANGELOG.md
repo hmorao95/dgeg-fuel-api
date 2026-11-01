@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `--log-file` (appends a full DEBUG log with timestamps), accepted with any
   command. On a failed command the traceback goes to the log.
 
+### Changed
+
+- CI fails when test coverage drops below 97%: `fail_under = 97` in
+  `[tool.coverage.report]`, which `uv run pytest` enforces (coverage was
+  99.46% when the threshold was set).
+
 ## [0.1.0] - 2026-10-26
 
 ### Added
