@@ -25,6 +25,15 @@ Layout:
   `.github/workflows/docs.yml` and uploads the HTML as the `docs-html`
   artifact; it is not deployed. Keep the usage page in step with the README.
 
+Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
+pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
+`main()` runner, `outputs/` routing, the tidy shape and polars conversion. Fix
+shared bugs there, release a tag, then bump the pin here. The HTTP layer
+(`_request`: its own retry wording and back-off, throttle and cache keyed on
+the request), the writers (JSON keeps non-ASCII text, Excel keeps the default
+sheet name) and the incremental helpers (dtype restoration and the
+station-price key) stay here, because their behaviour differs from wrapkit's.
+
 ## Setup
 
 Managed with [uv](https://docs.astral.sh/uv/). One command:
@@ -87,7 +96,7 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   the API sends them. Portuguese words that codespell flags go in
   `ignore-words-list` in `pyproject.toml`.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
-- **Imports**: fire is imported lazily inside `main()` on purpose.
+- **Imports**: fire is imported lazily (inside wrapkit's CLI helpers) on purpose.
 
 ## Tests
 

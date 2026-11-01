@@ -50,9 +50,7 @@ from __future__ import annotations  # Enables modern (PEP 604 / postponed) annot
 import datetime as dt  # Default date ranges and date parsing.
 import hashlib  # Derives the on-disk cache filename from the request signature.
 import json  # Serialises the cache key and cached payloads.
-import logging  # Reports requests, cache hits, retries and progress.
 import re  # Splits price text into number and unit.
-import sys  # Writes clean CLI error messages to stderr.
 import time  # Cache freshness, throttling and retry back-off.
 import unicodedata  # Strips accents when matching names against the catalogues.
 from dataclasses import dataclass, field  # The Station record.
@@ -61,6 +59,13 @@ from typing import TYPE_CHECKING, Any, Literal, overload  # Typing helpers.
 
 import pandas as pd  # The core tabular data type used throughout the module.
 import requests  # HTTP client for the DGEG API.
+
+# Shared plumbing of the author's API wrappers: CLI logging and runner, the tidy
+# shape, polars conversion.
+from wrapkit.cli import as_text, resolve_out, run
+from wrapkit.frames import as_polars as _to_polars  # the name is a keyword here
+from wrapkit.frames import tidy_frame
+from wrapkit.log import LOG_LEVELS, configure_logging, package_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -140,14 +145,13 @@ _PMD_PRICES = [
     "mean_price_4dp",
 ]
 
-# The package logger. As a library it only emits records; the NullHandler keeps
+# The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``_configure_logging``)
 # attaches a handler, e.g. ``logging.getLogger("dgeg_fuel").setLevel("DEBUG")``.
-_log = logging.getLogger("dgeg_fuel")
-_log.addHandler(logging.NullHandler())
+_log = package_logger("dgeg_fuel")
 
 # Levels accepted by the CLI's ``--log-level`` flag.
-_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_LOG_LEVELS = LOG_LEVELS
 
 # Marks the handlers the CLI installs, so reconfiguring replaces them instead of
 # stacking duplicates.
@@ -1481,19 +1485,17 @@ def _tidy_prices(frame: pd.DataFrame) -> pd.DataFrame:
     Returns:
         pd.DataFrame: Exactly ``date, station_id, fuel, value, unit``.
     """
-    tidy = pd.DataFrame(
+    long = pd.DataFrame(
         {
-            "date": pd.to_datetime(frame["updated_at"]).astype("datetime64[ns]"),
-            "station_id": frame["station_id"].astype(str).astype(pd.StringDtype()),
-            "fuel": frame["fuel"].astype(pd.StringDtype()),
-            "value": pd.to_numeric(frame["price"], errors="coerce").astype("float64"),
+            "date": frame["updated_at"],
+            "station_id": frame["station_id"],
+            "fuel": frame["fuel"],
+            "value": frame["price"],
             "unit": _tidy_unit(frame["price_unit"]),
         },
-        columns=["date", "station_id", "fuel", "value", "unit"],
     )
-    return tidy.sort_values(["station_id", "fuel", "date"], kind="stable").reset_index(
-        drop=True
-    )
+    # wrapkit applies the shared column order, dtypes and sort.
+    return tidy_frame(long, ["station_id", "fuel"])
 
 
 def _tidy_daily(frame: pd.DataFrame) -> pd.DataFrame:
@@ -1518,20 +1520,10 @@ def _tidy_daily(frame: pd.DataFrame) -> pd.DataFrame:
         var_name="variable",
         value_name="value",
     )
-    unit = _tidy_unit(long["unit"]).mask(long["variable"] == "num_stations")
-    tidy = pd.DataFrame(
-        {
-            "date": pd.to_datetime(long["date"]).astype("datetime64[ns]"),
-            "fuel": long["fuel"].astype(pd.StringDtype()),
-            "variable": long["variable"].astype(pd.StringDtype()),
-            "value": pd.to_numeric(long["value"], errors="coerce").astype("float64"),
-            "unit": unit,
-        },
-        columns=["date", "fuel", "variable", "value", "unit"],
-    )
-    return tidy.sort_values(["fuel", "variable", "date"], kind="stable").reset_index(
-        drop=True
-    )
+    long["unit"] = _tidy_unit(long["unit"]).mask(long["variable"] == "num_stations")
+    # wrapkit applies the shared column order, dtypes and sort; ``variable`` is
+    # a dimension here, so it is kept.
+    return tidy_frame(long, ["fuel", "variable"])
 
 
 @overload
@@ -1553,28 +1545,8 @@ def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFr
     Returns:
         pd.DataFrame | pl.DataFrame: The frame, as pandas or polars.
     """
-    return _as_polars(frame) if as_polars else frame
-
-
-def _as_polars(frame: pd.DataFrame) -> pl.DataFrame:
-    """
-    Convert a pandas frame to polars, importing polars only when asked.
-
-    Args:
-        frame (pd.DataFrame): The frame to convert.
-
-    Returns:
-        pl.DataFrame: The same data as a ``polars.DataFrame``.
-
-    Raises:
-        ImportError: If polars is not installed.
-    """
-    try:
-        import polars as pl  # Optional extra, imported on demand.
-    except ImportError as exc:
-        msg = 'polars is not installed; install it with pip install "dgeg-fuel-api[polars]"'
-        raise ImportError(msg) from exc
-    return pl.from_pandas(frame)
+    # wrapkit imports polars (an optional extra) only when asked.
+    return _to_polars(frame, "dgeg-fuel-api") if as_polars else frame
 
 
 def _key_columns(frame: pd.DataFrame) -> list[str]:
@@ -1731,98 +1703,23 @@ def _select_new(
     return fresh[selected.to_numpy()].reset_index(drop=True)
 
 
-class _PlainFormatter(logging.Formatter):
-    """
-    A file formatter that always renders tracebacks without color.
-
-    ``logging`` caches a record's formatted traceback in ``exc_text`` for the
-    next handler. The colored console formatter (on Python 3.13+) renders it
-    with ANSI color codes, which would then leak into the log file; this
-    formatter ignores the cache and formats the traceback itself.
-    """
-
-    def format(self, record: logging.LogRecord) -> str:
-        """
-        Format a record, re-rendering any traceback as plain text.
-
-        Args:
-            record (logging.LogRecord): The record to format.
-
-        Returns:
-            str: The formatted line(s).
-        """
-        cached, record.exc_text = record.exc_text, None
-        try:
-            return super().format(record)
-        finally:
-            record.exc_text = cached
-
-
 def _configure_logging(level: str = "WARNING", log_file: str | None = None) -> None:
     """
     Attach the CLI's console (and optional file) handlers to the package logger.
 
     Only the command line calls this; the library itself never configures
-    logging. The console handler writes colored records to stderr, so stdout
-    keeps only the command's output and can still be piped. The file handler,
-    when requested, appends every record down to DEBUG with full timestamps,
-    whatever the console level. Calling it again replaces the handlers it added
-    earlier rather than stacking duplicates.
+    logging. Delegates to :func:`wrapkit.log.configure_logging`: colored records
+    on stderr (stdout keeps only the command's output), plus, when requested, a
+    plain-text file that gets every record down to DEBUG. Calling it again
+    replaces the handlers it added earlier rather than stacking duplicates.
 
     Args:
         level (str): Console threshold, one of ``DEBUG``, ``INFO``, ``WARNING``
             or ``ERROR`` (case-insensitive).
         log_file (str | None): Path of a log file to append to, or ``None`` for
             console logging only.
-
-    Raises:
-        ValueError: If ``level`` is not one of the accepted names.
     """
-    # Imported lazily, like fire: only the CLI needs colored output.
-    import colorlog
-
-    name = level.upper()
-    if name not in _LOG_LEVELS:
-        msg = f"log_level must be one of {', '.join(_LOG_LEVELS)}, got {level!r}."
-        raise ValueError(msg)
-    console_level = getattr(logging, name)
-
-    # Drop the handlers a previous call installed, keep anything else.
-    for handler in list(_log.handlers):
-        if getattr(handler, _CLI_HANDLER_FLAG, False):
-            _log.removeHandler(handler)
-            handler.close()
-
-    console = colorlog.StreamHandler(sys.stderr)
-    console.setLevel(console_level)
-    console.setFormatter(
-        colorlog.ColoredFormatter(
-            "%(log_color)s%(asctime)s - %(levelname)s%(reset)s %(message)s",
-            datefmt="%H:%M:%S",
-            log_colors={
-                "DEBUG": "cyan",
-                "INFO": "green",
-                "WARNING": "yellow",
-                "ERROR": "red",
-                "CRITICAL": "red,bg_white",
-            },
-        )
-    )
-    handlers: list[logging.Handler] = [console]
-
-    if log_file:
-        file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
-        file_handler.setLevel(logging.DEBUG)
-        file_handler.setFormatter(
-            _PlainFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-        )
-        handlers.append(file_handler)
-
-    for handler in handlers:
-        setattr(handler, _CLI_HANDLER_FLAG, True)
-        _log.addHandler(handler)
-    # The logger must pass the most verbose level any handler wants.
-    _log.setLevel(logging.DEBUG if log_file else console_level)
+    configure_logging(_log, level, log_file, flag=_CLI_HANDLER_FLAG)
 
 
 class _Cli:
@@ -1854,27 +1751,9 @@ class _Cli:
         _configure_logging(log_level, self._resolve_out(log_file) if log_file else None)
         self._dgeg = DGEGFuel()
 
-    @staticmethod
-    def _resolve_out(path: str) -> str:
-        """
-        Route a bare filename into the ``outputs/`` folder.
-
-        A path with no directory part (e.g. ``data.csv``) is written under
-        ``outputs/`` (created if needed); a path that already has a directory,
-        relative or absolute, is returned unchanged.
-
-        Args:
-            path (str): The user-supplied destination path.
-
-        Returns:
-            str: The resolved path to write to.
-        """
-        candidate = Path(path)
-        if candidate.parent == Path():
-            outputs = Path("outputs")
-            outputs.mkdir(exist_ok=True)
-            return str(outputs / candidate.name)
-        return path
+    # Routes a bare filename into ``outputs/`` (created if needed); a path with
+    # a directory part is returned unchanged.
+    _resolve_out = staticmethod(resolve_out)
 
     def _emit(self, dataset: str, out: str | None, **kwargs: Any) -> str:
         """
@@ -2063,8 +1942,8 @@ class _Cli:
             "daily_averages",
             out,
             fuels=fuels,
-            start=None if start is None else str(start),
-            end=None if end is None else str(end),
+            start=as_text(start),
+            end=as_text(end),
             tidy=bool(tidy),
         )
 
@@ -2095,8 +1974,8 @@ class _Cli:
         """
         kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
         if dataset.replace("-", "_") == "daily_averages":
-            kwargs["start"] = None if start is None else str(start)
-            kwargs["end"] = None if end is None else str(end)
+            kwargs["start"] = as_text(start)
+            kwargs["end"] = as_text(end)
         path = self._resolve_out(path)
         changed = self._dgeg.update_csv(path, dataset, **kwargs)
         return f"Wrote {len(changed):,} new/revised rows -> {path}"
@@ -2106,20 +1985,18 @@ def main() -> None:
     """
     Run the Fire-generated command-line interface.
 
-    Raises:
-        SystemExit: With code 1 after printing a one-line message for an
-            expected error (unknown name, API error, network failure).
+    Expected errors (unknown name, API error, network failure) print a one-line
+    ``Error: ...`` message and exit with code 1; the traceback still goes to the
+    log (shown with ``--log-level DEBUG``, always written to ``--log-file``).
+    A bare ``--tidy`` is pinned to ``True``, so it works in any position.
     """
-    import fire
-
-    try:
-        fire.Fire(_Cli, name="dgeg-fuel")
-    except (ValueError, DGEGError, requests.RequestException) as exc:
-        # Turn expected errors into a one-line message. The traceback still goes
-        # to the log (shown with --log-level DEBUG, always written to --log-file).
-        _log.debug("Command failed", exc_info=True)
-        print(f"Error: {exc}", file=sys.stderr)  # ruff: ignore[print] - CLI error output
-        raise SystemExit(1) from exc
+    run(
+        _Cli,
+        name="dgeg-fuel",
+        logger=_log,
+        expected=(ValueError, DGEGError, requests.RequestException),
+        bool_flags=("tidy",),
+    )
 
 
 if __name__ == "__main__":

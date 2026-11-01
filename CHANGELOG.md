@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The shared plumbing now comes from
+  [`wrapkit`](https://github.com/hmorao95/wrapkit) v0.2.0, a new runtime
+  dependency installed from GitHub by tag: the package logger, CLI logging
+  (`--log-level` / `--log-file`), the `main()` runner, the `outputs/` routing
+  of bare file names, the tidy shape and polars conversion. `fire` and
+  `colorlog` arrive through it. The public API, outputs and messages are
+  unchanged.
+- `--tidy` now works in any position, including right before a positional
+  argument (`dgeg-fuel station --tidy 93269 --out board.csv`). A value after a
+  space (`--tidy False`) is no longer read as the flag's value; write
+  `--tidy=False` or `--notidy`.
 - `pre-commit` is no longer a dev dependency: run the hooks with
   `uvx pre-commit` (for example `uvx pre-commit install`). This drops
   `virtualenv` and `filelock` from `uv.lock`; filelock has no patched release
