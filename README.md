@@ -204,6 +204,14 @@ CLI quiet) or `error`. When a command fails, the short error is printed as befor
 and the full traceback goes to the log (visible with `--log-level debug`, always
 kept in `--log-file`).
 
+## Documentation
+
+Documentation: build locally with `uv run --group docs sphinx-build docs docs/_build/html`,
+then open `docs/_build/html/index.html`. The site (Sphinx, with an API reference
+generated from the docstrings) is not hosted anywhere: CI builds it on every push
+and pull request, and keeps the HTML as a downloadable `docs-html` artifact of the
+run.
+
 ## Development
 
 ```bash
@@ -213,8 +221,8 @@ uv run pytest -m live       # one smoke test against the real API
 ```
 
 See [AGENTS.md](AGENTS.md) for the full quality gate (ruff, codespell, deptry,
-interrogate, strict mypy, ty and pytest), which CI runs on every push. The tests
-use a fake HTTP session and never call the API.
+interrogate, strict mypy, ty, pytest and the docs build), which CI runs on every
+push. The tests use a fake HTTP session and never call the API.
 
 ## Citation
 
