@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-01
+
 ### Added
 
 - Documentation site (Sphinx + PyData theme + MyST) in `docs/`: installation,
@@ -81,5 +83,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
   GitHub Actions CI and publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hmorao95/dgeg-fuel-api/releases/tag/v0.1.0

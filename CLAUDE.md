@@ -16,4 +16,5 @@ Key reminders for this repo:
 - Tests never hit the network; the one live smoke test is opt-in
   (`pytest -m live`).
 - Releases bump the version in `pyproject.toml`, `CITATION.cff`, the README
-  citation and `uv.lock` together; a GitHub release auto-publishes to PyPI.
+  citation and `uv.lock` together; releases are GitHub-only (not on
+  PyPI; `publish.yml` is run by hand).
