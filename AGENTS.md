@@ -118,7 +118,8 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
      citation line, and **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Publishing is automatic: a published GitHub release triggers
-  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
-  Publishing, no token). The publish job re-checks that the tag, `pyproject` and
-  `CITATION` versions all agree before uploading.
+- Releases are GitHub releases only: the package is not on PyPI, so a GitHub
+  release does **not** publish anywhere. `.github/workflows/publish.yml` runs
+  only by hand (`gh workflow run publish.yml --ref vX.Y.Z`), once a PyPI
+  Trusted Publisher and the `pypi` environment exist; run from a tag, it first
+  checks that the tag, `pyproject` and `CITATION` versions agree.
