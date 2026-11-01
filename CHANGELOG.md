@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Documentation site (Sphinx + PyData theme + MyST) in `docs/`: installation,
+  usage, API reference generated from the docstrings, glossary and the
+  changelog. Build it with
+  `uv run --group docs sphinx-build docs docs/_build/html` (a new `docs`
+  dependency group). `.github/workflows/docs.yml` builds it on every push and
+  pull request with warnings as errors and uploads the HTML as the `docs-html`
+  artifact; it is not deployed.
 - `tidy=True` on `stations()`, `station_prices()` and `daily_averages()`: opt-in
   long shape shared with the author's other wrappers (`date`, dimension
   columns, `value`, `unit`; daily averages get a `variable` column for their
