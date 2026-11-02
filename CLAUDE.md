@@ -11,8 +11,7 @@ Key reminders for this repo:
   ruff, ruff-format, codespell, deptry, interrogate, mypy, ty, pytest (which
   includes the version check).
 - Branch, open a PR, squash-merge when CI is green.
-- Commit as the repo owner. Never add a Co-Authored-By / AI-authorship trailer
-  to commits, tags or PRs.
+- Commit as the repo owner.
 - Tests never hit the network; the one live smoke test is opt-in
   (`pytest -m live`).
 - Releases bump the version in `pyproject.toml`, `CITATION.cff`, the README
