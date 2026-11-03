@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-03
+
 ### Changed
 
 - wrapkit pin moved from v0.2.0 to [v0.2.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.1):
@@ -104,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
   GitHub Actions CI and publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hmorao95/dgeg-fuel-api/releases/tag/v0.1.0
