@@ -228,7 +228,7 @@ push. The tests use a fake HTTP session and never call the API.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *dgeg-fuel-api* (version 0.3.0). https://github.com/hmorao95/dgeg-fuel-api
+> Morão, H. (2026). *dgeg-fuel-api* (version 0.3.1). https://github.com/hmorao95/dgeg-fuel-api
 
 ## License
 
