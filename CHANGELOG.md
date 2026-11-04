@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [0.3.2] - 2026-11-04
 
-### Fixed
-
 ### Changed
 
 - wrapkit is now pinned at v0.2.6 (was v0.2.1). Its fixes since then are in
