@@ -525,6 +525,48 @@ def test_request_caches_answers_with_ttl(tmp_path: Path) -> None:
     assert len(session.calls) == 2
 
 
+def test_request_does_not_cache_error_replies(tmp_path: Path) -> None:
+    """An API error reply is not cached: the next call asks the API again."""
+    replies = [
+        _FakeResponse(
+            200, {"status": False, "mensagem": "Erro interno", "resultado": None}
+        ),
+        _FakeResponse(200, _ok(_DISTRICTS)),
+    ]
+    client, session = _client(tmp_path, {"GetDistritos": lambda _p: replies.pop(0)})
+    with pytest.raises(DGEGError, match="Erro interno"):
+        client._request("GetDistritos")
+    assert list(tmp_path.glob("*.json")) == []
+    assert client._request("GetDistritos") == _DISTRICTS
+    assert client._request("GetDistritos") == _DISTRICTS
+    assert len(session.calls) == 2
+
+
+def test_request_caches_nothing_found_and_refetches_cached_errors(
+    tmp_path: Path,
+) -> None:
+    """A "Nenhum ..." reply is cached; an error an older version cached is not reused."""
+    empty = {"status": False, "mensagem": "Nenhum posto encontrado", "resultado": None}
+    client, session = _client(
+        tmp_path, {"PesquisarPostos": lambda _p: _FakeResponse(200, empty)}
+    )
+    assert client._request("PesquisarPostos") is None
+    assert client._request("PesquisarPostos") is None
+    assert len(session.calls) == 1
+
+    client, session = _client(
+        tmp_path, {"GetDistritos": lambda _p: _FakeResponse(200, _ok(_DISTRICTS))}
+    )
+    stale = core._cache_path(tmp_path, "GetDistritos", {})
+    assert stale is not None
+    stale.write_text(
+        json.dumps({"status": False, "mensagem": "Erro"}), encoding="utf-8"
+    )
+    assert client._request("GetDistritos") == _DISTRICTS
+    assert len(session.calls) == 1
+    assert json.loads(stale.read_text("utf-8"))["status"] is True
+
+
 def test_throttle_waits_between_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     """With a rate cap, the client sleeps out the remaining interval."""
     sleeps: list[float] = []
