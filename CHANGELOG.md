@@ -7,12 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
-### Changed
-
-- wrapkit is now pinned at v0.2.7 (was v0.2.6). Its one fix, month labels
-  such as `2024-6` in period bounds, is in a part this package does not use,
-  so nothing changes here.
-
 ### Fixed
 
 - With the disk cache on (the default), one API error reply (`status:
@@ -21,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Only answers are cached now: results, and the "Nenhum ..." replies that
   mean nothing matched. An error reply cached by an earlier version is
   fetched again instead of reused.
+- wrapkit is now pinned at v0.2.8 (was v0.2.6), which brings these fixes:
+  - `--out ./data.csv` now writes to the current directory, as a path with a
+    folder should; it used to land in `outputs/data.csv`.
 
 ## [0.3.2] - 2026-11-04
 
