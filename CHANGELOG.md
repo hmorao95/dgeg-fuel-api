@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- With the disk cache on (the default), one API error reply (`status:
+  false` with an error message) was saved to the cache and replayed for 24
+  hours, so every call in that window failed without asking the API again.
+  Only answers are cached now: results, and the "Nenhum ..." replies that
+  mean nothing matched. An error reply cached by an earlier version is
+  fetched again instead of reused.
+
 ## [0.3.2] - 2026-11-04
 
 ### Changed

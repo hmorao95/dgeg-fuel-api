@@ -386,6 +386,27 @@ def _cache_path(
     return cache_dir / f"{hashlib.sha256(blob.encode('utf-8')).hexdigest()}.json"
 
 
+def _is_error(payload: dict[str, Any]) -> bool:
+    """
+    Tell whether an API envelope reports an error.
+
+    ``status: true`` is an answer, and so is ``status: false`` with a
+    "Nenhum ..." message (nothing matched); any other ``status: false`` is an
+    error.
+
+    Args:
+        payload (dict[str, Any]): The decoded ``{"status", "mensagem",
+            "resultado"}`` envelope.
+
+    Returns:
+        bool: True for an error envelope.
+    """
+    if payload.get("status") is True:
+        return False
+    message = str(payload.get("mensagem") or "")
+    return not message.casefold().startswith(_NO_RESULT)
+
+
 class DGEGFuel:
     """
     Client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
@@ -525,6 +546,9 @@ class DGEGFuel:
             and returns ``None``;
           * any other ``status: false`` raises :class:`DGEGError`.
 
+        Only answers (results and "Nenhum ...") are cached, so an error reply
+        is never replayed from disk.
+
         Args:
             endpoint (str): The endpoint name, e.g. ``"GetDistritos"``.
             params (Mapping[str, object] | None): Query parameters; values are
@@ -547,15 +571,18 @@ class DGEGFuel:
                 payload = json.loads(cache_file.read_text("utf-8"))
             else:
                 _log.debug("Cache expired: %s (age %.0fs)", endpoint, age)
-        if payload is None:
+        # An error answer an earlier version cached is fetched again.
+        if payload is None or _is_error(payload):
             payload = self._fetch_envelope(endpoint, query)
-            if cache_file:
+            # Only answers (results, or "nothing found") are cached: an error
+            # is raised below and the next call asks the API again.
+            if cache_file and not _is_error(payload):
                 cache_file.write_text(json.dumps(payload), encoding="utf-8")
         if payload.get("status") is True:
             return payload.get("resultado")
-        message = str(payload.get("mensagem") or "no message")
-        if message.casefold().startswith(_NO_RESULT):
+        if not _is_error(payload):
             return None
+        message = str(payload.get("mensagem") or "no message")
         msg = f"DGEG API error on {endpoint}: {message}"
         raise DGEGError(msg)
 
