@@ -1374,6 +1374,33 @@ def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
         client.update_csv(tmp_path / "f.csv", "fuel_types")
 
 
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
+    """A CSV in the other shape (tidy or not) raises and is left untouched."""
+    csv = tmp_path / "pmd.csv"
+    day = [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]
+    client, _ = _client(routes=_pmd_routes({"1": day}))
+    client.update_csv(csv, "daily_averages", tidy=tidy)
+    before = csv.read_bytes()
+    stored = "tidy" if tidy else "default"
+    with pytest.raises(ValueError, match=f"holds a {stored} extract"):
+        client.update_csv(csv, "daily_averages", tidy=not tidy)
+    with pytest.raises(ValueError, match=f"holds a {stored} extract"):
+        client.new_observations(pd.read_csv(csv), tidy=not tidy)
+    assert csv.read_bytes() == before
+
+
+def test_cli_update_csv_station_prices(cli: core._Cli) -> None:
+    """update-csv keeps one station's board, given --station-id."""
+    command = ["update-csv", "b.csv", "--dataset", "station-prices"]
+    status = fire.Fire(cli, command=[*command, "--station-id", "93269"])
+    assert status.startswith("Wrote 3 new/revised rows")
+    status = fire.Fire(cli, command=[*command, "--station-id", "93269"])
+    assert status.startswith("Wrote 0 new/revised rows")
+    with pytest.raises(ValueError, match="needs --station-id"):
+        fire.Fire(cli, command=command)
+
+
 def test_cli_tidy_parquet_and_update_csv(cli: core._Cli, tmp_path: Path) -> None:
     """--tidy, --out .parquet and update-csv through Fire."""
     table = fire.Fire(cli, command=["stations", "--tidy"])
