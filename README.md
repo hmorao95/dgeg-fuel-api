@@ -224,6 +224,15 @@ See [AGENTS.md](AGENTS.md) for the full quality gate (ruff, codespell, deptry,
 interrogate, strict mypy, ty, pytest and the docs build), which CI runs on every
 push. The tests use a fake HTTP session and never call the API.
 
+In a clone, `uv sync` uses Python 3.12, set in `.python-version` (uv downloads
+it if needed). On Windows, avoid 3.10 and 3.11 in a clone whose path has
+non-ASCII characters, such as `C:\Users\João\...`. Those versions read the
+editable install's `.pth` file in the ANSI code page, so the path comes out
+garbled and `import dgeg_fuel` fails with `ModuleNotFoundError`. On 3.10,
+setting `PYTHONUTF8=1` fixes it. On 3.11 it does not, so move the clone to an
+ASCII-only path or set `PYTHONPATH=src`. A regular, non-editable install is not
+affected.
+
 ## Citation
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
