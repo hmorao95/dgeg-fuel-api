@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Only answers are cached now: results, and the "Nenhum ..." replies that
   mean nothing matched. An error reply cached by an earlier version is
   fetched again instead of reused.
+- On Windows, a clone whose path has non-ASCII characters (such as
+  `C:\Users\João\...`) left `dgeg_fuel` unimportable when `uv sync` built the
+  environment on Python 3.10 or 3.11, which read the editable install's `.pth`
+  file in the ANSI code page. The development environment now defaults to
+  Python 3.12 (`.python-version`), which reads it as UTF-8. CI still runs the
+  checks on 3.10. The README gives workarounds for 3.10 and 3.11.
 
 ## [0.3.2] - 2026-11-04
 
