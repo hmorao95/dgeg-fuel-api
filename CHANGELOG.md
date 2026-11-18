@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Only answers are cached now: results, and the "Nenhum ..." replies that
   mean nothing matched. An error reply cached by an earlier version is
   fetched again instead of reused.
+- wrapkit is now pinned at
+  [v0.2.9](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.9) (was
+  v0.2.6), which brings this fix:
+  - `--out ./data.csv` now writes to the current directory, as a path with a
+    folder should; it used to land in `outputs/data.csv`.
+
+  v0.2.9's security fixes (key masking on more loggers and in the CLI's
+  error line, safer cache writes) are in parts this package does not use:
+  the API needs no key and the cache is its own. Nothing else changes here.
 - On Windows, a clone whose path has non-ASCII characters (such as
   `C:\Users\João\...`) left `dgeg_fuel` unimportable when `uv sync` built the
   environment on Python 3.10 or 3.11, which read the editable install's `.pth`
