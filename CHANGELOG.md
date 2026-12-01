@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   expired, is in wrapkit's `DiskCache`, which this package does not use (its
   cache is its own), so nothing changes here.
 
+### Fixed
+
+- `dgeg-fuel update-csv --dataset station_prices` failed with a `TypeError`
+  traceback (it passed `--fuels` to a method that takes a station id). It
+  now takes `--station-id` and keeps that station's price board as a log of
+  price changes; without `--station-id` it stops with a clear error.
+- `update_csv` (and `new_observations`) on data stored in the other shape
+  (a default CSV updated with `tidy=True`, or the reverse) failed with a
+  `KeyError`, or for a tidy file updated without `tidy=True` rewrote the
+  file mixing both shapes. It now raises a `ValueError` naming the shape the
+  file holds, and leaves the file untouched.
+
 ## [0.3.3] - 2026-11-18
 
 ### Fixed

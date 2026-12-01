@@ -1406,7 +1406,9 @@ class DGEGFuel:
         the file grows into a log of price changes: a station's new price
         (with a new ``updated_at``) is appended next to the old one. In the
         tidy shape the keys are the dimension columns plus ``date``
-        (``variable`` too for daily averages).
+        (``variable`` too for daily averages). A CSV in the other shape (tidy
+        or not) than this run asks for raises :class:`ValueError` and is left
+        untouched.
 
         Args:
             path (str | Path): The CSV to create or update in place.
@@ -1653,14 +1655,28 @@ def _read_existing(
     Returns:
         pd.DataFrame: A normalised copy; empty with ``fresh``'s columns when
         the file is missing.
+
+    Raises:
+        ValueError: If ``existing`` is in the other shape than ``fresh`` (a
+            default extract updated with ``tidy=True``, or the reverse): the
+            keys of one shape are not columns of the other.
     """
     if isinstance(existing, (str, Path)):
         path = Path(existing)
         if not path.exists():
             return fresh.iloc[0:0].copy()
         frame = pd.read_csv(path, dtype=dict.fromkeys(key, str))
+        source = str(path)
     else:
         frame = existing.copy()
+        source = "the existing extract"
+    # Only the tidy shape has a ``value`` column.
+    stored_tidy = "value" in frame.columns
+    if len(frame.columns) and stored_tidy != ("value" in fresh.columns):
+        shape = "tidy" if stored_tidy else "default"
+        flag = "with" if stored_tidy else "without"
+        msg = f"{source} holds a {shape} extract; update it {flag} tidy=True"
+        raise ValueError(msg)
     for col in fresh.columns:
         if col not in frame.columns or col in key:
             continue
@@ -1982,6 +1998,7 @@ class _Cli:
         start: str | None = None,
         end: str | None = None,
         tidy: bool = False,
+        station_id: int | None = None,
     ) -> str:
         """
         Incrementally update a CSV (``dgeg-fuel update-csv PATH ...``).
@@ -1989,20 +2006,33 @@ class _Cli:
         Args:
             path (str): The CSV to create or update; a bare name goes to
                 ``outputs/``.
-            dataset (str): ``daily_averages`` (default) or ``stations`` (a log
-                of price changes).
-            fuels (Any): Fuel ids or names, comma-separated; all if omitted.
+            dataset (str): ``daily_averages`` (default), ``stations`` or
+                ``station_prices`` (both a log of price changes).
+            fuels (Any): Fuel ids or names, comma-separated; all if omitted
+                (not used by ``station_prices``).
             start (str | None): First day for ``daily_averages``.
             end (str | None): Last day for ``daily_averages``.
             tidy (bool): Keep the file in the shared tidy shape.
+            station_id (int | None): The station, for ``station_prices``
+                (required there).
 
         Returns:
             str: A status line with the number of rows added or revised.
+
+        Raises:
+            ValueError: For ``station_prices`` without ``--station-id``.
         """
         kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
-        if dataset.replace("-", "_") == "daily_averages":
+        name = dataset.replace("-", "_")
+        if name == "daily_averages":
             kwargs["start"] = as_text(start)
             kwargs["end"] = as_text(end)
+        elif name == "station_prices":
+            # One station's board: it takes the station id, not fuels.
+            if station_id is None:
+                msg = "update-csv --dataset station_prices needs --station-id"
+                raise ValueError(msg)
+            kwargs = {"station_id": station_id, "tidy": bool(tidy)}
         path = self._resolve_out(path)
         changed = self._dgeg.update_csv(path, dataset, **kwargs)
         return f"Wrote {len(changed):,} new/revised rows -> {path}"
