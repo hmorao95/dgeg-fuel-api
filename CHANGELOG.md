@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - wrapkit is now pinned at
   [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
   v0.2.10), for its `RateLimit`, shared `Throttle` and `get_with_retries`.
+- README: the "License" section is now "Data and terms". The MIT License
+  covers the code only; DGEG's reuse conditions (credit DGEG, give the date and
+  time of the last price update, reproduce faithfully; read 2026-12-05) and
+  the undocumented API are stated.
 
 ## [0.3.4] - 2026-12-01
 

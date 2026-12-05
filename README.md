@@ -261,7 +261,18 @@ If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
 > Morão, H. (2026). *dgeg-fuel-api* (version 0.3.4). https://github.com/hmorao95/dgeg-fuel-api
 
-## License
+## Data and terms
 
-MIT. The price data are published by the Direção-Geral de Energia e Geologia.
-This project is not affiliated with or endorsed by DGEG.
+The MIT License covers this code only, not the data. The data are © Direção-Geral
+de Energia e Geologia (DGEG). The portal (<https://precoscombustiveis.dgeg.gov.pt/>,
+read 5 December 2026) states that its information is free and may be used
+freely. Reuse must:
+
+- identify DGEG as the source of the data;
+- give the date and time of the last price update;
+- reproduce all the information faithfully.
+
+The portal's footer reads "All Rights Reserved" and it publishes no separate
+licence. The client uses the portal's undocumented JSON API and identifies
+itself with a User-Agent naming this package. This repository ships no data.
+Not affiliated with or endorsed by DGEG.
