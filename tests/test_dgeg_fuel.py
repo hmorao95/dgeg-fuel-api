@@ -422,7 +422,7 @@ def test_to_date() -> None:
     assert core._to_date(None, default) == default
     assert core._to_date("2026-10-19", default) == dt.date(2026, 10, 19)
     assert core._to_date(
-        dt.datetime(2026, 2, 3, 4, 5, tzinfo=dt.timezone.utc), default
+        dt.datetime(2026, 2, 3, 4, 5, tzinfo=dt.UTC), default
     ) == dt.date(2026, 2, 3)
     assert core._to_date(dt.date(2025, 5, 6), default) == dt.date(2025, 5, 6)
     with pytest.raises(ValueError, match="ISO date"):
@@ -1263,7 +1263,7 @@ def test_live_smoke() -> None:
     )
     assert not oeiras.empty
     assert oeiras["price"].between(0.5, 5).all()
-    end = dt.datetime.now(tz=dt.timezone.utc).date()
+    end = dt.datetime.now(tz=dt.UTC).date()
     pmd = client.daily_averages(
         [3201, 2101], start=end - dt.timedelta(days=10), end=end
     )

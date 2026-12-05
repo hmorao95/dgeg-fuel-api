@@ -1,6 +1,6 @@
 # Installation
 
-Requires Python 3.10 or newer.
+Requires Python 3.12 or newer.
 
 The package is not on PyPI yet. Clone the repository and let
 [uv](https://docs.astral.sh/uv/) set up the environment:
