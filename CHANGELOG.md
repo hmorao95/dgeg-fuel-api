@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The test payloads are now synthetic: the stations, brands, addresses,
+  coordinates, prices and averages that were copied from live answers on
+  2026-10-26 (trimmed to a few rows) are replaced by made-up ones of the same
+  shape. Fuel, brand, district and municipality ids stay as keys.
+  `tests/NOTICE.md` describes them; tests check the synthetic values.
+
 - The client now enforces a strict request limit of one per second
   (`dgeg_fuel.RATE_LIMIT`; DGEG publishes none). The default was two per
   second. `requests_per_second` may only be lower: a faster rate raises

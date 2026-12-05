@@ -274,5 +274,6 @@ freely. Reuse must:
 
 The portal's footer reads "All Rights Reserved" and it publishes no separate
 licence. The client uses the portal's undocumented JSON API and identifies
-itself with a User-Agent naming this package. This repository ships no data.
+itself with a User-Agent naming this package. This repository ships no data:
+the test payloads are synthetic ([tests/NOTICE.md](tests/NOTICE.md)).
 Not affiliated with or endorsed by DGEG.
