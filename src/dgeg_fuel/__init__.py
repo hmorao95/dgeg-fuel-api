@@ -12,11 +12,31 @@ Exports:
     DGEGError: Raised when the API answers with an error or an unexpected shape.
     Station: The record returned by :meth:`DGEGFuel.station`.
     EARLIEST_DAILY_AVERAGE: The first date of the daily-average history.
+    RATE_LIMIT: The request limit the client enforces (one per second).
+    RateLimitError: Raised when a client is asked to go faster than
+        ``RATE_LIMIT``.
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
 from __future__ import annotations
 
-from dgeg_fuel.core import EARLIEST_DAILY_AVERAGE, DGEGError, DGEGFuel, Station, main
+from wrapkit.http import RateLimitError
 
-__all__ = ["EARLIEST_DAILY_AVERAGE", "DGEGError", "DGEGFuel", "Station", "main"]
+from dgeg_fuel.core import (
+    EARLIEST_DAILY_AVERAGE,
+    RATE_LIMIT,
+    DGEGError,
+    DGEGFuel,
+    Station,
+    main,
+)
+
+__all__ = [
+    "EARLIEST_DAILY_AVERAGE",
+    "RATE_LIMIT",
+    "DGEGError",
+    "DGEGFuel",
+    "RateLimitError",
+    "Station",
+    "main",
+]

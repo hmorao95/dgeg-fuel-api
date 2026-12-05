@@ -22,13 +22,13 @@ import fire
 import pandas as pd
 import polars as pl
 import pytest
+import requests
+from wrapkit.http import Throttle
 
-from dgeg_fuel import DGEGError, DGEGFuel, Station, core
+from dgeg_fuel import RATE_LIMIT, DGEGError, DGEGFuel, RateLimitError, Station, core
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    import requests
 
 # --------------------------------------------------------------------------- #
 # Canned payloads (copied from live answers on 2026-10-26)
@@ -269,11 +269,12 @@ class _FakeResponse:
         status_code: int,
         body: object,
         content_type: str = "application/json; charset=utf-8",
+        headers: dict[str, str] | None = None,
     ) -> None:
-        """Store the status, the body (JSON-able or raw text) and its type."""
+        """Store the status, the body (JSON-able or raw text), its type and headers."""
         self.status_code = status_code
         self.text = body if isinstance(body, str) else json.dumps(body)
-        self.headers = {"Content-Type": content_type}
+        self.headers = {"Content-Type": content_type, **(headers or {})}
         self.reason = "Bad Request" if status_code >= 400 else "OK"
 
     def json(self) -> Any:  # ruff: ignore[any-type] - mirrors requests.Response.json
@@ -363,11 +364,12 @@ def _client(
     """Build a client wired to a fake session (no throttle; cache when a path is given)."""
     session = _FakeSession(routes)
     client = DGEGFuel(
-        requests_per_second=None,
         cache_dir=tmp_path,
         backoff=0.0,
         session=cast("requests.Session", session),
     )
+    # Tests of other behaviour do not sleep; the throttle tests use a real one.
+    client.throttle = Throttle()
     return client, session
 
 
@@ -431,10 +433,13 @@ def test_to_date() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_default_session_sends_browser_user_agent() -> None:
-    """A client-built session carries the browser-like User-Agent."""
+def test_default_session_sends_honest_user_agent() -> None:
+    """A client-built session names this package and its home page."""
     client = DGEGFuel()
-    assert str(client.session.headers["User-Agent"]).startswith("Mozilla/5.0")
+    agent = str(client.session.headers["User-Agent"])
+    assert agent.startswith("dgeg-fuel-api/")
+    assert agent.endswith("(+https://github.com/hmorao95/dgeg-fuel-api)")
+    assert "Mozilla" not in agent
     assert client.cache_dir is None
 
 
@@ -567,17 +572,128 @@ def test_request_caches_nothing_found_and_refetches_cached_errors(
     assert json.loads(stale.read_text("utf-8"))["status"] is True
 
 
+def test_rate_limit_is_one_request_per_second() -> None:
+    """The enforced limit is one request per second, with its source."""
+    assert RATE_LIMIT.interval == pytest.approx(1.0)
+    assert "no published limit" in RATE_LIMIT.source
+
+
+@pytest.mark.parametrize("rps", [None, 0])
+def test_default_rate_is_the_limit_and_cannot_be_disabled(rps: float | None) -> None:
+    """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
+    client = DGEGFuel(requests_per_second=rps)
+    assert client.throttle.interval == RATE_LIMIT.interval
+    assert client.throttle.limit is RATE_LIMIT
+
+
+def test_slower_rate_is_allowed() -> None:
+    """A caller may space requests further apart."""
+    assert DGEGFuel(requests_per_second=0.5).throttle.interval == pytest.approx(2.0)
+
+
+def test_faster_rate_raises() -> None:
+    """Asking for more than the limit fails at construction."""
+    with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
+        DGEGFuel(requests_per_second=2.0)
+
+
+def test_clients_share_one_budget() -> None:
+    """Two clients draw on the same request history (one key per host)."""
+    first, second = DGEGFuel(), DGEGFuel()
+    assert first.throttle._state is second.throttle._state
+
+
 def test_throttle_waits_between_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a rate cap, the client sleeps out the remaining interval."""
+    """The client sleeps out the rest of the one-second interval."""
     sleeps: list[float] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     monkeypatch.setattr(time, "monotonic", lambda: 100.0)
-    client = DGEGFuel(
-        requests_per_second=4, session=cast("requests.Session", _FakeSession())
+    client = DGEGFuel(session=cast("requests.Session", _FakeSession()))
+    monkeypatch.setattr(client.throttle._state, "last", 99.75)
+    client._request("GetDistritos")
+    assert sleeps == [0.75]
+
+
+def _counting_throttle(client: DGEGFuel, monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    """Replace the client's throttle wait with a counter; return the tally."""
+    waits: list[None] = []
+    monkeypatch.setattr(client.throttle, "wait", lambda: waits.append(None))
+    return waits
+
+
+def test_every_request_waits_on_the_throttle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Catalogues, paged searches and paged averages each wait once per GET."""
+    monkeypatch.setattr(core, "_STATION_PAGE", 2)
+    monkeypatch.setattr(core, "_PMD_PAGE", 2)
+    client, session = _client()
+    client.throttle = DGEGFuel().throttle
+    waits = _counting_throttle(client, monkeypatch)
+    client.fuel_types()
+    client.stations(fuels=3201)
+    client.daily_averages([3201], start="2026-10-20", end="2026-10-24")
+    assert len(session.calls) > 3
+    assert len(waits) == len(session.calls)
+
+
+def test_retries_wait_on_the_throttle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every retry attempt waits its turn too."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    answers = [
+        _FakeResponse(429, "slow down", "text/plain"),
+        _FakeResponse(503, "busy", "text/plain"),
+        _FakeResponse(200, _ok([])),
+    ]
+    client, session = _client(routes={"X": lambda _p: answers.pop(0)})
+    client.throttle = DGEGFuel().throttle
+    waits = _counting_throttle(client, monkeypatch)
+    assert client._request("X") == []
+    assert len(session.calls) == len(waits) == 3
+
+
+def test_retry_after_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 429 with ``Retry-After`` waits as long as the server asks."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    answers = [
+        _FakeResponse(429, "slow down", "text/plain", {"Retry-After": "45"}),
+        _FakeResponse(200, _ok([])),
+    ]
+    client, _ = _client(routes={"X": lambda _p: answers.pop(0)})
+    assert client._request("X") == []
+    assert sleeps == [45.0]
+
+
+def test_long_retry_after_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``Retry-After`` beyond 120 s ends the retries with a clear error."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    client, session = _client(
+        routes={
+            "X": lambda _p: _FakeResponse(
+                429, "slow down", "text/plain", {"Retry-After": "3600"}
+            )
+        }
     )
-    client._last_request_monotonic = 100.0
-    client._throttle()
-    assert sleeps == [0.25]
+    with pytest.raises(DGEGError, match=r"HTTP 429.*retry after 3600s"):
+        client._request("X")
+    assert len(session.calls) == 1
+
+
+def test_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connection error is retried like a 5xx."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    calls: list[int] = []
+
+    def flaky(_p: dict[str, str]) -> _FakeResponse:
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.ConnectionError
+        return _FakeResponse(200, _ok([]))
+
+    client, _ = _client(routes={"X": flaky})
+    assert client._request("X") == []
+    assert len(calls) == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -1000,7 +1116,7 @@ def test_retry_is_logged_as_warning(
     client, _ = _client(routes={"X": lambda _p: answers.pop(0)})
     with caplog.at_level(logging.WARNING, logger="dgeg_fuel"):
         client._request("X")
-    assert "HTTP 503 for X; retry 1 of 3" in caplog.text
+    assert "Retrying GET X in 0.0s (attempt 2/4): HTTP 503" in caplog.text
 
 
 def test_fetch_summaries_are_logged(

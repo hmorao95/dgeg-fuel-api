@@ -28,9 +28,11 @@ Layout:
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
 `main()` runner, `outputs/` routing, the tidy shape and polars conversion. Fix
-shared bugs there, release a tag, then bump the pin here. The HTTP layer
-(`_request`: its own retry wording and back-off, throttle and cache keyed on
-the request), the writers (JSON keeps non-ASCII text, Excel keeps the default
+shared bugs there, release a tag, then bump the pin here. The HTTP layer uses
+wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
+`core.py`, one request per second, shared by every client under the host key);
+`_request` keeps its own cache keyed on the request and the envelope checks.
+The writers (JSON keeps non-ASCII text, Excel keeps the default
 sheet name) and the incremental helpers (dtype restoration and the
 station-price key) stay here, because their behaviour differs from wrapkit's.
 
@@ -100,7 +102,8 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `EM`). User-facing messages are fine. API problems raise `DGEGError`; bad
   user input (unknown names, malformed dates) raises `ValueError`.
 - **HTTP**: every request goes through the single `DGEGFuel._request` choke
-  point, which handles caching, throttling, 5xx retries and the API's
+  point, which handles caching, throttling (`RATE_LIMIT`, never exceeded),
+  429/5xx retries and the API's
   `{"status", "mensagem", "resultado"}` envelope ("Nenhum ..." means an empty
   result). Tests stub `session.get`; never hit the network in tests.
 - **Portuguese**: the API's field names and values are Portuguese. Output
@@ -114,7 +117,8 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 
 - Never hit the network. Stub `session.get` with the fake session in
   `tests/test_dgeg_fuel.py` (`_FakeSession`, `_client`), whose canned payloads
-  are copied from real API answers.
+  are copied from real API answers. `_client` swaps in a no-op `Throttle` so
+  tests do not sleep; throttle tests build the real one.
 - CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
 - Add tests for every new behavior; keep coverage healthy.
 

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- The client now enforces a strict request limit of one per second
+  (`dgeg_fuel.RATE_LIMIT`; DGEG publishes none). The default was two per
+  second. `requests_per_second` may only be lower: a faster rate raises
+  `RateLimitError`. **`requests_per_second=None` no longer turns the throttle
+  off**; it means one per second. All clients in a process share the budget,
+  and every attempt, retries included, waits its turn. The README has a new
+  "Request limits" section.
+- Requests go through wrapkit's `get_with_retries`: a `429 Too Many Requests`
+  and a dropped connection are now retried (before, only 5xx), and a numeric
+  `Retry-After` is waited out in full up to 120 s. A longer one is not retried;
+  the `DGEGError` names the wait the server asked for. Retry warnings now read
+  "Retrying GET <endpoint> in <wait>s (attempt n/m): HTTP <status>".
+- The User-Agent is now `dgeg-fuel-api/<version>
+  (+https://github.com/hmorao95/dgeg-fuel-api)` instead of a browser string.
+- wrapkit is now pinned at
+  [v0.3.0](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.0) (was
+  v0.2.10), for its `RateLimit`, shared `Throttle` and `get_with_retries`.
+
 ## [0.3.4] - 2026-12-01
 
 ### Changed

@@ -8,7 +8,7 @@ key and performs no network access until you call a method.
 ```python
 from dgeg_fuel import DGEGFuel
 
-dgeg = DGEGFuel()  # optional: cache_dir=".cache", requests_per_second=2
+dgeg = DGEGFuel()  # optional: cache_dir=".cache", requests_per_second=0.5
 
 # Catalogues
 dgeg.fuel_types()  # 3201 Gasolina simples 95, 2101 Gasóleo simples, ...
@@ -111,16 +111,24 @@ version (a DataFrame or CSV path in, the missing rows out). Use the same shape
 Every request passes through one choke point that throttles, retries and
 optionally caches:
 
-- **Throttling**: at most 2 requests per second by default
-  (`requests_per_second`; `None` disables it). Cache hits are never throttled.
-- **Retries**: a server error (HTTP 5xx) is retried up to `max_retries` times
-  (default 3) with exponential back-off starting at `backoff` seconds (default
-  1, doubling each time). Each retry is logged at `WARNING`.
+- **Request limit**: DGEG publishes no rate limit, and its robots.txt sets no
+  `Crawl-delay` (read 5 December 2026), so the client keeps to one request per
+  second (`dgeg_fuel.RATE_LIMIT`). Every request waits its turn, retries and
+  each page included; cache hits do not. All clients in one process share the
+  budget; separate processes do not coordinate. `requests_per_second` may only
+  slow it down: a faster rate raises `RateLimitError`, and `None` (the default)
+  or `0` means one per second. There is no daily quota.
+- **Retries**: a `429`, a server error (HTTP 5xx) or a dropped connection is
+  retried up to `max_retries` times (default 3) with exponential back-off
+  starting at `backoff` seconds (default 1, doubling each time). A numeric
+  `Retry-After` on a 429 or 503 is waited out in full, up to 120 seconds; a
+  longer one is not retried and raises `DGEGError`. Each retry is logged at
+  `WARNING`.
 - **Caching**: off by default (`cache_dir=None`). Pass a directory to cache the
   raw JSON answers on disk; they stay fresh for `cache_ttl_hours` (default 24).
 
 ```python
-dgeg = DGEGFuel(cache_dir=".cache", requests_per_second=1, max_retries=5)
+dgeg = DGEGFuel(cache_dir=".cache", requests_per_second=0.5, max_retries=5)
 ```
 
 ## Logging
@@ -128,7 +136,7 @@ dgeg = DGEGFuel(cache_dir=".cache", requests_per_second=1, max_retries=5)
 The library logs to the `dgeg_fuel` logger and stays silent until you attach a
 handler. Requests (with their HTTP status and timing), cache hits and expiries,
 throttle sleeps and each page of a station search or daily-average download go
-out at `DEBUG`; a retried server error at `WARNING`; one summary line per fetch
+out at `DEBUG`; a retried request at `WARNING`; one summary line per fetch
 or export at `INFO`. The API takes no key, so there is nothing to redact.
 
 ```python
