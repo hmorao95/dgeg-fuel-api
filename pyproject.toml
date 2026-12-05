@@ -12,7 +12,7 @@ dependencies = [
     "requests>=2.28",
     "openpyxl>=3.1",
     "pyarrow>=15.0",
-    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.3.0",
+    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.3.1",
 ]
 
 [project.urls]

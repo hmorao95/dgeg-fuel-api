@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - The User-Agent is now `dgeg-fuel-api/<version>
   (+https://github.com/hmorao95/dgeg-fuel-api)` instead of a browser string.
 - wrapkit is now pinned at
-  [v0.3.0](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.0) (was
+  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
   v0.2.10), for its `RateLimit`, shared `Throttle` and `get_with_retries`.
 
 ## [0.3.4] - 2026-12-01
