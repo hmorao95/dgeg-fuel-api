@@ -31,6 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   time of the last price update, reproduce faithfully; read 2026-12-05) and
   the undocumented API are stated.
 
+### Removed
+
+- **Breaking:** the optional on-disk response cache is gone. Provider terms
+  restrict storing their content, so the wrapper no longer keeps API answers
+  on disk. Removed: the `cache_dir` and `cache_ttl_hours` arguments of
+  `DGEGFuel` (and its `cache_dir` / `cache_ttl_seconds` attributes). Every call
+  goes to the API; with a cache directory set, a repeat request used to be
+  served from disk and is now sent again. The one-request-per-second limit
+  (`RATE_LIMIT`, enforced by the shared throttle) still applies to every
+  request. Catalogue answers used to resolve names are still remembered in
+  memory for the life of a client. Folders you passed as `cache_dir` are no
+  longer read and can be deleted by hand.
+
 ## [0.3.4] - 2026-12-01
 
 ### Changed

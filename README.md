@@ -37,8 +37,9 @@ handles those details:
 - Accepts names as well as ids in every filter (`fuels=["Gasóleo simples"]`,
   `municipalities="Oeiras"`), matched without regard to case or accents.
 - Exports to CSV, Excel, Parquet or JSON, from Python or the command line.
-- Keeps to one request per second, retries rate-limit and server errors and
-  can cache answers on disk (see [Request limits](#request-limits)).
+- Keeps to one request per second and retries rate-limit and server errors
+  (see [Request limits](#request-limits)). Nothing is cached: every call goes
+  to the API, and nothing is written to disk unless you export it.
 
 ## Installation
 
@@ -53,7 +54,7 @@ uv sync
 ```python
 from dgeg_fuel import DGEGFuel
 
-dgeg = DGEGFuel()  # optional: cache_dir=".cache", requests_per_second=0.5
+dgeg = DGEGFuel()  # optional: requests_per_second=0.5
 
 # Catalogues
 dgeg.fuel_types()  # 3201 Gasolina simples 95, 2101 Gasóleo simples, ...
@@ -184,7 +185,7 @@ DGEG publishes no rate limit for this API, and its
 limit: **one request per second**, defined once as `dgeg_fuel.RATE_LIMIT`.
 
 - Every request waits its turn: catalogue reads, each page of a station search
-  or daily-average download, and every retry. Cache hits do not wait.
+  or daily-average download, and every retry.
 - All clients in one Python process share that budget. Separate processes do
   not coordinate, so two scripts running at once together send up to two
   requests per second.
@@ -199,8 +200,8 @@ limit: **one request per second**, defined once as `dgeg_fuel.RATE_LIMIT`.
 ## Logging
 
 The library logs to the `dgeg_fuel` logger and stays silent until you attach a
-handler. Requests (with their HTTP status and timing), cache hits and expiries,
-throttle sleeps and each page of a station search or daily-average download go
+handler. Requests (with their HTTP status and timing), throttle sleeps and
+each page of a station search or daily-average download go
 out at `DEBUG`; a retried request at `WARNING`; one summary line per fetch
 or export at `INFO`. The API takes no key, so there is nothing to redact.
 

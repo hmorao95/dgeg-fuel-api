@@ -31,7 +31,7 @@ pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
 shared bugs there, release a tag, then bump the pin here. The HTTP layer uses
 wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
 `core.py`, one request per second, shared by every client under the host key);
-`_request` keeps its own cache keyed on the request and the envelope checks.
+`_request` keeps the envelope checks. There is no response cache.
 The writers (JSON keeps non-ASCII text, Excel keeps the default
 sheet name) and the incremental helpers (dtype restoration and the
 station-price key) stay here, because their behaviour differs from wrapkit's.
@@ -102,10 +102,14 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `EM`). User-facing messages are fine. API problems raise `DGEGError`; bad
   user input (unknown names, malformed dates) raises `ValueError`.
 - **HTTP**: every request goes through the single `DGEGFuel._request` choke
-  point, which handles caching, throttling (`RATE_LIMIT`, never exceeded),
+  point, which handles throttling (`RATE_LIMIT`, never exceeded),
   429/5xx retries and the API's
   `{"status", "mensagem", "resultado"}` envelope ("Nenhum ..." means an empty
   result). Tests stub `session.get`; never hit the network in tests.
+- **No caching**: the client never stores API answers on disk (provider terms
+  restrict storing their content); do not add a response cache back. The only
+  memo is the in-memory, per-client `_memo` of catalogue answers used for name
+  resolution.
 - **Portuguese**: the API's field names and values are Portuguese. Output
   columns are English snake_case; values (fuel, brand, place names) are kept as
   the API sends them. Portuguese words that codespell flags go in

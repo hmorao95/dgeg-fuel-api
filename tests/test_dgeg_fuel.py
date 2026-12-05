@@ -11,7 +11,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import os
 import sys
 import time
 from pathlib import Path
@@ -358,13 +357,11 @@ class _FakeSession:
 
 
 def _client(
-    tmp_path: Path | None = None,
     routes: dict[str, Callable[[dict[str, str]], _FakeResponse]] | None = None,
 ) -> tuple[DGEGFuel, _FakeSession]:
-    """Build a client wired to a fake session (no throttle; cache when a path is given)."""
+    """Build a client wired to a fake session (no throttle)."""
     session = _FakeSession(routes)
     client = DGEGFuel(
-        cache_dir=tmp_path,
         backoff=0.0,
         session=cast("requests.Session", session),
     )
@@ -440,7 +437,7 @@ def test_default_session_sends_honest_user_agent() -> None:
     assert agent.startswith("dgeg-fuel-api/")
     assert agent.endswith("(+https://github.com/hmorao95/dgeg-fuel-api)")
     assert "Mozilla" not in agent
-    assert client.cache_dir is None
+    assert not hasattr(client, "cache_dir")
 
 
 def test_request_unwraps_envelope_and_no_result() -> None:
@@ -518,58 +515,40 @@ def test_request_gives_up_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> 
     assert len(session.calls) == client.max_retries + 1
 
 
-def test_request_caches_answers_with_ttl(tmp_path: Path) -> None:
-    """A fresh cached answer skips the network; a stale one is refetched."""
-    client, session = _client(tmp_path)
+def test_every_request_goes_to_the_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is cached: a repeat request is sent again and nothing is written."""
+    monkeypatch.chdir(tmp_path)
+    client, session = _client()
     client._request("GetDistritos")
-    client._request("GetDistritos")
-    assert len(session.calls) == 1
-    for file in tmp_path.glob("*.json"):
-        os.utime(file, (0, 0))
     client._request("GetDistritos")
     assert len(session.calls) == 2
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_request_does_not_cache_error_replies(tmp_path: Path) -> None:
-    """An API error reply is not cached: the next call asks the API again."""
+def test_request_after_an_error_reply_asks_again() -> None:
+    """After an API error reply, the next call asks the API again."""
     replies = [
         _FakeResponse(
             200, {"status": False, "mensagem": "Erro interno", "resultado": None}
         ),
         _FakeResponse(200, _ok(_DISTRICTS)),
     ]
-    client, session = _client(tmp_path, {"GetDistritos": lambda _p: replies.pop(0)})
+    client, session = _client({"GetDistritos": lambda _p: replies.pop(0)})
     with pytest.raises(DGEGError, match="Erro interno"):
         client._request("GetDistritos")
-    assert list(tmp_path.glob("*.json")) == []
-    assert client._request("GetDistritos") == _DISTRICTS
     assert client._request("GetDistritos") == _DISTRICTS
     assert len(session.calls) == 2
 
 
-def test_request_caches_nothing_found_and_refetches_cached_errors(
-    tmp_path: Path,
-) -> None:
-    """A "Nenhum ..." reply is cached; an error an older version cached is not reused."""
+def test_nothing_found_is_none_and_asked_again() -> None:
+    """A "Nenhum ..." reply means None, and a repeat asks the API again."""
     empty = {"status": False, "mensagem": "Nenhum posto encontrado", "resultado": None}
-    client, session = _client(
-        tmp_path, {"PesquisarPostos": lambda _p: _FakeResponse(200, empty)}
-    )
+    client, session = _client({"PesquisarPostos": lambda _p: _FakeResponse(200, empty)})
     assert client._request("PesquisarPostos") is None
     assert client._request("PesquisarPostos") is None
-    assert len(session.calls) == 1
-
-    client, session = _client(
-        tmp_path, {"GetDistritos": lambda _p: _FakeResponse(200, _ok(_DISTRICTS))}
-    )
-    stale = core._cache_path(tmp_path, "GetDistritos", {})
-    assert stale is not None
-    stale.write_text(
-        json.dumps({"status": False, "mensagem": "Erro"}), encoding="utf-8"
-    )
-    assert client._request("GetDistritos") == _DISTRICTS
-    assert len(session.calls) == 1
-    assert json.loads(stale.read_text("utf-8"))["status"] is True
+    assert len(session.calls) == 2
 
 
 def test_rate_limit_is_one_request_per_second() -> None:
@@ -1090,21 +1069,6 @@ def test_request_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     assert "GET GetMunicipios idDistrito=11" in caplog.text
     assert "x=" not in caplog.text
     assert "HTTP 200 for GetMunicipios" in caplog.text
-
-
-def test_cache_hit_and_expiry_are_logged(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Answers served from the disk cache, or refetched when stale, say so."""
-    client, _ = _client(tmp_path)
-    client._request("GetDistritos")
-    with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
-        client._request("GetDistritos")
-        for file in tmp_path.glob("*.json"):
-            os.utime(file, (0, 0))
-        client._request("GetDistritos")
-    assert "Cache hit: GetDistritos" in caplog.text
-    assert "Cache expired: GetDistritos" in caplog.text
 
 
 def test_retry_is_logged_as_warning(

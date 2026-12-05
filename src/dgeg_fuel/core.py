@@ -26,7 +26,8 @@ behind a small, typed client. Concretely, :class:`DGEGFuel`:
   * accepts names as well as ids in every filter (``fuels=["Gasóleo simples"]``),
     matched case- and accent-insensitively against the catalogues,
   * exports straight to CSV/Excel/Parquet/JSON (:meth:`~DGEGFuel.to_csv` and
-    friends), and optionally caches raw responses on disk and throttles requests,
+    friends) and throttles requests (every call goes to the API; nothing is
+    stored on disk unless you export it),
   * keeps a CSV current with incremental upserts (:meth:`~DGEGFuel.update_csv`,
     :meth:`~DGEGFuel.new_observations`),
   * optionally returns the tidy shape shared with the author's other API
@@ -48,14 +49,12 @@ Command line:
 from __future__ import annotations  # Enables modern (PEP 604 / postponed) annotations.
 
 import datetime as dt  # Default date ranges and date parsing.
-import hashlib  # Derives the on-disk cache filename from the request signature.
 import importlib.metadata  # The package version, for the User-Agent.
-import json  # Serialises the cache key and cached payloads.
+import json  # Builds the in-memory catalogue memo key.
 import re  # Splits price text into number and unit.
-import time  # Cache freshness.
 import unicodedata  # Strips accents when matching names against the catalogues.
 from dataclasses import dataclass, field  # The Station record.
-from pathlib import Path  # Cross-platform filesystem paths for the cache/outputs.
+from pathlib import Path  # Cross-platform filesystem paths for the outputs.
 from typing import TYPE_CHECKING, Any, Literal, overload  # Typing helpers.
 
 import pandas as pd  # The core tabular data type used throughout the module.
@@ -383,26 +382,6 @@ def _prices_frame(info: Station) -> pd.DataFrame:
     return frame
 
 
-def _cache_path(
-    cache_dir: Path | None, endpoint: str, params: Mapping[str, str]
-) -> Path | None:
-    """
-    Return the on-disk cache path for a request, or ``None`` when disabled.
-
-    Args:
-        cache_dir (Path | None): Cache directory, or ``None`` if caching is off.
-        endpoint (str): The endpoint name, e.g. ``"PMD"``.
-        params (Mapping[str, str]): The query parameters.
-
-    Returns:
-        Path | None: The cache file path, or ``None`` if caching is disabled.
-    """
-    if not cache_dir:
-        return None
-    blob = json.dumps([endpoint, sorted(params.items())], separators=(",", ":"))
-    return cache_dir / f"{hashlib.sha256(blob.encode('utf-8')).hexdigest()}.json"
-
-
 def _is_error(payload: dict[str, Any]) -> bool:
     """
     Tell whether an API envelope reports an error.
@@ -429,8 +408,7 @@ class DGEGFuel:
     Client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
 
     The API needs no key. All requests go through :meth:`_request`, which
-    throttles, retries rate-limit and server errors, optionally caches raw
-    answers on disk, and unwraps the API's
+    throttles, retries rate-limit and server errors, and unwraps the API's
     ``{"status", "mensagem", "resultado"}`` envelope.
 
     Requests are spaced by :data:`RATE_LIMIT` (one per second; DGEG publishes
@@ -439,12 +417,9 @@ class DGEGFuel:
 
     Args:
         timeout (float): Per-request timeout in seconds.
-        requests_per_second (float | None): Client-side rate (cache hits never
-            wait). ``None`` means :data:`RATE_LIMIT`'s rate, one per second; it
+        requests_per_second (float | None): Client-side rate (every call
+            waits its turn). ``None`` means :data:`RATE_LIMIT`'s rate, one per second; it
             no longer turns the throttle off. A slower rate is allowed.
-        cache_dir (str | Path | None): Directory for cached JSON answers, or
-            ``None`` (the default) to disable caching.
-        cache_ttl_hours (float): How long a cached answer stays fresh.
         max_retries (int): How often a 429, a 5xx or a dropped connection is
             retried.
         backoff (float): First retry wait in seconds; doubles on each retry.
@@ -458,8 +433,6 @@ class DGEGFuel:
         self,
         timeout: float = 30.0,
         requests_per_second: float | None = None,
-        cache_dir: str | Path | None = None,
-        cache_ttl_hours: float = 24.0,
         max_retries: int = 3,
         backoff: float = 1.0,
         session: requests.Session | None = None,
@@ -472,18 +445,12 @@ class DGEGFuel:
             requests_per_second (float | None): Network-request rate; ``None``
                 for :data:`RATE_LIMIT`'s rate. A faster one makes the throttle
                 raise ``RateLimitError``.
-            cache_dir (str | Path | None): Cache location, or ``None`` for none.
-            cache_ttl_hours (float): Freshness window for cached answers.
             max_retries (int): Retries after a 429, a 5xx or a dropped
                 connection.
             backoff (float): Initial retry wait in seconds.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
         self.timeout = timeout
-        self.cache_dir = Path(cache_dir) if cache_dir else None
-        if self.cache_dir:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.cache_ttl_seconds = cache_ttl_hours * 3600.0
         self.max_retries = max_retries
         self.backoff = backoff
         if session is None:
@@ -496,11 +463,12 @@ class DGEGFuel:
         self.throttle = Throttle(
             requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
         )
-        # In-process memo of catalogue answers, used for name resolution.
+        # In-process, in-memory memo of catalogue answers, used for name
+        # resolution (one request per catalogue per client); never on disk.
         self._memo: dict[str, list[dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------ #
-    # HTTP + cache
+    # HTTP
     # ------------------------------------------------------------------ #
     def _get(self, endpoint: str, params: Mapping[str, str]) -> requests.Response:
         """
@@ -544,8 +512,9 @@ class DGEGFuel:
         """
         GET an endpoint and unwrap the API's envelope.
 
-        This is the single choke point for HTTP. It serves fresh cached answers,
-        throttles and retries, and checks the answer:
+        This is the single choke point for HTTP. It throttles and retries
+        (every call goes to the API; nothing is stored on disk), and checks
+        the answer:
 
           * HTML, a redirect or any non-JSON body raises :class:`DGEGError`;
           * JSON without the ``status`` envelope (e.g. ``{"Message": "The request
@@ -553,9 +522,6 @@ class DGEGFuel:
           * ``status: false`` with a "Nenhum ..." message means nothing matched
             and returns ``None``;
           * any other ``status: false`` raises :class:`DGEGError`.
-
-        Only answers (results and "Nenhum ...") are cached, so an error reply
-        is never replayed from disk.
 
         Args:
             endpoint (str): The endpoint name, e.g. ``"GetDistritos"``.
@@ -570,22 +536,7 @@ class DGEGFuel:
             DGEGError: On HTTP errors, non-JSON answers or API-reported errors.
         """
         query = {k: "" if v is None else str(v) for k, v in (params or {}).items()}
-        cache_file = _cache_path(self.cache_dir, endpoint, query)
-        payload: Any = None
-        if cache_file and cache_file.exists():
-            age = time.time() - cache_file.stat().st_mtime
-            if age < self.cache_ttl_seconds:
-                _log.debug("Cache hit: %s (age %.0fs)", endpoint, age)
-                payload = json.loads(cache_file.read_text("utf-8"))
-            else:
-                _log.debug("Cache expired: %s (age %.0fs)", endpoint, age)
-        # An error answer an earlier version cached is fetched again.
-        if payload is None or _is_error(payload):
-            payload = self._fetch_envelope(endpoint, query)
-            # Only answers (results, or "nothing found") are cached: an error
-            # is raised below and the next call asks the API again.
-            if cache_file and not _is_error(payload):
-                cache_file.write_text(json.dumps(payload), encoding="utf-8")
+        payload = self._fetch_envelope(endpoint, query)
         if payload.get("status") is True:
             return payload.get("resultado")
         if not _is_error(payload):
