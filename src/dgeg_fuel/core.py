@@ -49,9 +49,10 @@ from __future__ import annotations  # Enables modern (PEP 604 / postponed) annot
 
 import datetime as dt  # Default date ranges and date parsing.
 import hashlib  # Derives the on-disk cache filename from the request signature.
+import importlib.metadata  # The package version, for the User-Agent.
 import json  # Serialises the cache key and cached payloads.
 import re  # Splits price text into number and unit.
-import time  # Cache freshness, throttling and retry back-off.
+import time  # Cache freshness.
 import unicodedata  # Strips accents when matching names against the catalogues.
 from dataclasses import dataclass, field  # The Station record.
 from pathlib import Path  # Cross-platform filesystem paths for the cache/outputs.
@@ -65,6 +66,7 @@ import requests  # HTTP client for the DGEG API.
 from wrapkit.cli import as_text, resolve_out, run
 from wrapkit.frames import as_polars as _to_polars  # the name is a keyword here
 from wrapkit.frames import tidy_frame
+from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries
 from wrapkit.log import LOG_LEVELS, configure_logging, package_logger
 
 if TYPE_CHECKING:
@@ -74,16 +76,21 @@ if TYPE_CHECKING:
     import polars as pl
 
 # Only the public surface is exported; helpers and the CLI facade stay private.
-__all__ = ["EARLIEST_DAILY_AVERAGE", "DGEGError", "DGEGFuel", "Station"]
+__all__ = ["EARLIEST_DAILY_AVERAGE", "RATE_LIMIT", "DGEGError", "DGEGFuel", "Station"]
 
 # Every endpoint lives under this prefix.
 _BASE_URL = "https://precoscombustiveis.dgeg.gov.pt/api/PrecoComb/"
 
-# The portal serves browsers; a browser-like User-Agent is accepted everywhere.
-_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/130.0 Safari/537.36 dgeg-fuel-api/0.1"
-)
+try:
+    _VERSION = importlib.metadata.version("dgeg-fuel-api")
+except (
+    importlib.metadata.PackageNotFoundError
+):  # pragma: no cover - source tree without install
+    _VERSION = "unknown"
+
+# An honest User-Agent naming the client; the API accepts it (checked live on
+# 2026-12-05).
+_USER_AGENT = f"dgeg-fuel-api/{_VERSION} (+https://github.com/hmorao95/dgeg-fuel-api)"
 
 # Rows per station-search page. The API accepts at least 5000; 1000 keeps each
 # response small while a national search still needs only ~15 pages.
@@ -93,8 +100,18 @@ _STATION_PAGE = 1000
 # a page of N holds N dates times the number of fuels requested.
 _PMD_PAGE = 500
 
-# A polite default: the portal publishes no rate limit.
-_DEFAULT_RPS = 2.0
+# DGEG publishes no rate limit (nor a robots.txt Crawl-delay), so the client
+# keeps to one request per second. A caller may go slower, never faster.
+RATE_LIMIT = RateLimit(
+    requests_per_second=1.0,
+    source="no published limit; client default (read 2026-12-05)",
+)
+
+# Every client in the process shares one request budget under this key.
+_THROTTLE_KEY = "precoscombustiveis.dgeg.gov.pt"
+
+# Retried answers: 429 (rate limited) and every 5xx.
+_RETRY_STATUSES = frozenset({429, *range(500, 600)})
 
 # The API's "nothing found" messages all start with this word.
 _NO_RESULT = "nenhum"
@@ -412,27 +429,35 @@ class DGEGFuel:
     Client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
 
     The API needs no key. All requests go through :meth:`_request`, which
-    throttles, retries server errors with exponential back-off, optionally
-    caches raw answers on disk, and unwraps the API's
+    throttles, retries rate-limit and server errors, optionally caches raw
+    answers on disk, and unwraps the API's
     ``{"status", "mensagem", "resultado"}`` envelope.
+
+    Requests are spaced by :data:`RATE_LIMIT` (one per second; DGEG publishes
+    no limit). Every client in the process shares that budget, and every
+    attempt, retries included, waits its turn.
 
     Args:
         timeout (float): Per-request timeout in seconds.
-        requests_per_second (float | None): Client-side throttle (cache hits are
-            never throttled). Pass ``None`` to disable.
+        requests_per_second (float | None): Client-side rate (cache hits never
+            wait). ``None`` means :data:`RATE_LIMIT`'s rate, one per second; it
+            no longer turns the throttle off. A slower rate is allowed.
         cache_dir (str | Path | None): Directory for cached JSON answers, or
             ``None`` (the default) to disable caching.
         cache_ttl_hours (float): How long a cached answer stays fresh.
-        max_retries (int): How often a 5xx answer is retried.
+        max_retries (int): How often a 429, a 5xx or a dropped connection is
+            retried.
         backoff (float): First retry wait in seconds; doubles on each retry.
+            A numeric ``Retry-After`` on a 429 or 503 is waited out instead, up
+            to 120 s; a longer one is not retried.
         session (requests.Session | None): Optional pre-configured session. A
-            session the client creates gets a browser-like User-Agent.
+            session the client creates gets a User-Agent naming this package.
     """
 
     def __init__(
         self,
         timeout: float = 30.0,
-        requests_per_second: float | None = _DEFAULT_RPS,
+        requests_per_second: float | None = None,
         cache_dir: str | Path | None = None,
         cache_ttl_hours: float = 24.0,
         max_retries: int = 3,
@@ -444,10 +469,13 @@ class DGEGFuel:
 
         Args:
             timeout (float): Per-request timeout in seconds.
-            requests_per_second (float | None): Network-request throttle.
+            requests_per_second (float | None): Network-request rate; ``None``
+                for :data:`RATE_LIMIT`'s rate. A faster one makes the throttle
+                raise ``RateLimitError``.
             cache_dir (str | Path | None): Cache location, or ``None`` for none.
             cache_ttl_hours (float): Freshness window for cached answers.
-            max_retries (int): Retries after a 5xx answer.
+            max_retries (int): Retries after a 429, a 5xx or a dropped
+                connection.
             backoff (float): Initial retry wait in seconds.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
@@ -464,32 +492,23 @@ class DGEGFuel:
             session.headers["User-Agent"] = _USER_AGENT
             session.headers["Accept"] = "application/json"
         self.session = session
-        self._min_request_interval = (
-            1.0 / requests_per_second if requests_per_second else 0.0
+        # One budget per host: shared by every client in this process.
+        self.throttle = Throttle(
+            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
         )
-        self._last_request_monotonic = 0.0
         # In-process memo of catalogue answers, used for name resolution.
         self._memo: dict[str, list[dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------ #
     # HTTP + cache
     # ------------------------------------------------------------------ #
-    def _throttle(self) -> None:
-        """Sleep just enough to respect the requests-per-second cap."""
-        if not self._min_request_interval:
-            return
-        wait = self._min_request_interval - (
-            time.monotonic() - self._last_request_monotonic
-        )
-        if wait > 0:
-            _log.debug("Throttling: sleeping %.3fs", wait)
-            time.sleep(wait)
-        self._last_request_monotonic = time.monotonic()
-
     def _get(self, endpoint: str, params: Mapping[str, str]) -> requests.Response:
         """
-        Send one GET, retrying 5xx answers with exponential back-off.
+        Send one GET through the throttle, retrying 429, 5xx and dropped links.
 
+        Each attempt waits on the shared throttle first. Waits double from
+        ``backoff``; a numeric ``Retry-After`` on a 429 or 503 is honoured in
+        full up to 120 s, and a longer one ends the retries at once.
         Redirects are not followed: the portal answers unknown paths with a 301
         to its HTML home page, which :meth:`_request` then reports as an error.
 
@@ -498,37 +517,26 @@ class DGEGFuel:
             params (Mapping[str, str]): Query parameters.
 
         Returns:
-            requests.Response: The last response (possibly still a 5xx).
+            requests.Response: The last response (possibly still a 429 or 5xx).
         """
-        for attempt in range(self.max_retries + 1):
-            self._throttle()
-            _log.debug("GET %s %s", endpoint, _loggable(params))
-            started = time.monotonic()
-            resp = self.session.get(
-                _BASE_URL + endpoint,
-                params=dict(params),
-                timeout=self.timeout,
-                allow_redirects=False,
-            )
-            _log.debug(
-                "HTTP %s for %s in %.2fs",
-                resp.status_code,
-                endpoint,
-                time.monotonic() - started,
-            )
-            if resp.status_code < 500 or attempt == self.max_retries:  # ruff: ignore[magic-value-comparison] - HTTP 5xx
-                return resp
-            wait = self.backoff * 2**attempt
-            _log.warning(
-                "HTTP %s for %s; retry %d of %d in %.1fs",
-                resp.status_code,
-                endpoint,
-                attempt + 1,
-                self.max_retries,
-                wait,
-            )
-            time.sleep(wait)
-        return resp  # pragma: no cover - the loop always returns
+        _log.debug("GET %s %s", endpoint, _loggable(params))
+        policy = RetryPolicy(
+            max_retries=self.max_retries,
+            statuses=_RETRY_STATUSES,
+            backoff=self.backoff,
+            jitter=False,
+        )
+        return get_with_retries(
+            self.session,
+            _BASE_URL + endpoint,
+            policy=policy,
+            throttle=self.throttle,
+            logger=_log,
+            label=endpoint,
+            params=dict(params),
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
 
     def _request(
         self, endpoint: str, params: Mapping[str, object] | None = None
@@ -610,6 +618,10 @@ class DGEGFuel:
         if resp.status_code >= 400:  # ruff: ignore[magic-value-comparison] - HTTP error
             detail = payload.get("Message") if isinstance(payload, dict) else None
             msg = f"DGEG API error on {endpoint} (HTTP {resp.status_code}): {detail or resp.reason or 'no details'}"
+            retry_after = resp.headers.get("Retry-After")
+            if retry_after:
+                # A Retry-After too long to wait out ends up here; say so.
+                msg += f"; the server asks to retry after {retry_after}s"
             raise DGEGError(msg)
         if not isinstance(payload, dict):
             kind = resp.headers.get("Content-Type", "unknown content")
