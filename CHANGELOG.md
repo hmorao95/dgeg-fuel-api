@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- **Breaking:** Python 3.12 is now the minimum supported version (3.10
+  reached end of life in October 2026); 3.10 and 3.11 users keep the last
+  release that supports them. CI runs on 3.12.
+- Lock refreshed; soupsieve 4.x (security fixes).
 - The test payloads are now synthetic: the stations, brands, addresses,
   coordinates, prices and averages that were copied from live answers on
   2026-10-26 (trimmed to a few rows) are replaced by made-up ones of the same

@@ -1112,7 +1112,7 @@ class DGEGFuel:
         Raises:
             ValueError: If ``start`` is after ``end`` or a date is malformed.
         """
-        last = _to_date(end, dt.datetime.now(tz=dt.timezone.utc).date())
+        last = _to_date(end, dt.datetime.now(tz=dt.UTC).date())
         first = _to_date(start, last - dt.timedelta(days=30))
         if first > last:
             msg = f"start ({first}) is after end ({last})"
