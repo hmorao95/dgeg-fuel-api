@@ -1,9 +1,10 @@
 """Unit tests for :mod:`dgeg_fuel`.
 
 The tests never touch the network: :class:`_FakeSession` stands in for
-``requests.Session`` and answers each endpoint with payloads copied from real
-DGEG API responses (trimmed to a few rows). One live smoke test, marked
-``live``, is deselected by default; run it with ``pytest -m live``.
+``requests.Session`` and answers each endpoint with synthetic payloads shaped
+like the DGEG API's answers (made-up stations, brands and prices; see
+``_SYNTHETIC`` below). One live smoke test, marked ``live``, is deselected by
+default; run it with ``pytest -m live``.
 """
 
 from __future__ import annotations
@@ -31,8 +32,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 # --------------------------------------------------------------------------- #
-# Canned payloads (copied from live answers on 2026-10-26)
+# Canned payloads: synthetic
 # --------------------------------------------------------------------------- #
+# _SYNTHETIC: these payloads copy the shape of the API's answers (field names,
+# the success envelope, Portuguese price text such as "1,859 €", timestamps)
+# but every station, brand, address, coordinate, logo file, count and price is
+# made up. The ids of fuels, brands, districts and municipalities are kept as
+# keys, with the API's fuel, station-type, district and municipality labels.
 
 
 def _ok(result: object) -> dict[str, Any]:
@@ -86,10 +92,10 @@ _FUELS = [
     },
 ]
 _BRANDS = [
-    {"Descritivo": "AUCHAN", "Id": 5},
-    {"Descritivo": "BP", "Id": 11},
-    {"Descritivo": "GALP", "Id": 29},
-    {"Descritivo": "PRIO", "Id": 56},
+    {"Descritivo": "MARCA A", "Id": 5},
+    {"Descritivo": "MARCA B", "Id": 11},
+    {"Descritivo": "MARCA C", "Id": 29},
+    {"Descritivo": "MARCA D", "Id": 56},
 ]
 _STATION_TYPES = [
     {"Descritivo": "Área comercial (Hipermercados)", "Id": 2},
@@ -124,71 +130,71 @@ _MUNICIPALITIES = [
 
 _STATION_ROWS = [
     {
-        "Id": 93269,
-        "Nome": "AUCHAN Paço de Arcos",
+        "Id": 10001,
+        "Nome": "MARCA A Vila Teste",
         "TipoPosto": "Área comercial (Hipermercados)",
         "Municipio": "Oeiras",
-        "Preco": "1,959 €",
-        "Marca": "AUCHAN",
+        "Preco": "1,859 €",
+        "Marca": "MARCA A",
         "Combustivel": "Gasolina simples 95",
         "DataAtualizacao": "2026-10-26 09:20",
         "Distrito": "Lisboa",
-        "Morada": "Estrada Paço de Arcos Lote 2",
-        "Localidade": "Paço de Arcos",
-        "CodPostal": "2770-129",
-        "Latitude": 38.70494,
-        "Longitude": -9.293772,
+        "Morada": "Rua de Teste, Lote 1",
+        "Localidade": "Vila Teste",
+        "CodPostal": "1000-001",
+        "Latitude": 38.71234,
+        "Longitude": -9.30123,
         "Quantidade": 3,
     },
     {
-        "Id": 94254,
-        "Nome": "PRIO Paço de Arcos",
+        "Id": 10002,
+        "Nome": "MARCA D Vila Teste",
         "TipoPosto": "Outro",
         "Municipio": "Oeiras",
-        "Preco": "1,969 €",
-        "Marca": "PRIO",
+        "Preco": "1,869 €",
+        "Marca": "MARCA D",
         "Combustivel": "Gasolina simples 95",
         "DataAtualizacao": "2026-10-26 09:35",
         "Distrito": "Lisboa",
-        "Morada": "Rua Calvet Magalhães, 145A",
-        "Localidade": "Paço de Arcos",
-        "CodPostal": "2770-228",
-        "Latitude": 38.710697,
-        "Longitude": -9.289212,
+        "Morada": "Avenida Exemplo, 10A",
+        "Localidade": "Vila Teste",
+        "CodPostal": "1000-002",
+        "Latitude": 38.72345,
+        "Longitude": -9.29876,
         "Quantidade": 3,
     },
     {
-        "Id": 93269,
-        "Nome": "AUCHAN Paço de Arcos",
+        "Id": 10001,
+        "Nome": "MARCA A Vila Teste",
         "TipoPosto": "Área comercial (Hipermercados)",
         "Municipio": "Oeiras",
-        "Preco": "2,149 €",
-        "Marca": "AUCHAN",
+        "Preco": "2,049 €",
+        "Marca": "MARCA A",
         "Combustivel": "Gasóleo simples",
         "DataAtualizacao": "2026-10-26 09:20",
         "Distrito": "Lisboa",
-        "Morada": "Estrada Paço de Arcos Lote 2",
-        "Localidade": "Paço de Arcos",
-        "CodPostal": "2770-129",
-        "Latitude": 38.70494,
-        "Longitude": -9.293772,
+        "Morada": "Rua de Teste, Lote 1",
+        "Localidade": "Vila Teste",
+        "CodPostal": "1000-001",
+        "Latitude": 38.71234,
+        "Longitude": -9.30123,
         "Quantidade": 3,
     },
 ]
 
 _STATION_DETAIL = {
-    "Nome": "AUCHAN Paço de Arcos",
-    "Marca": "AUCHAN",
+    "Nome": "MARCA A Vila Teste",
+    "Marca": "MARCA A",
     "Utilizacao": "Pública",
     "TipoPosto": "Área comercial (Hipermercados)",
     "Morada": {
         "Distrito": "Lisboa",
         "Municipio": "Oeiras",
-        "Morada": "Estrada Paço de Arcos Lote 2",
-        "Localidade": "Paço de Arcos",
-        "CodPostal": "2770-129",
-        "Latitude": 38.70494,
-        "Longitude": -9.293772,
+        "Morada": "Rua de Teste, Lote 1",
+        "Localidade": "Vila Teste",
+        "CodPostal": "1000-001",
+        "Latitude": 38.71234,
+        "Longitude": -9.30123,
         "Sentido": None,
     },
     "HorarioPosto": {
@@ -198,25 +204,23 @@ _STATION_DETAIL = {
         "Feriado": "Aberto 24 horas",
     },
     "Servicos": [
-        {"Descritivo": "Calibragem de pneus", "FicheiroLogo": "CalibPNEU.gif"}
+        {"Descritivo": "Calibragem de pneus", "FicheiroLogo": "servico_1.gif"}
     ],
-    "MeiosPagamento": [
-        {"Descritivo": "Dinheiro", "FicheiroLogo": "202105141019152705.gif"}
-    ],
+    "MeiosPagamento": [{"Descritivo": "Dinheiro", "FicheiroLogo": "pagamento_1.gif"}],
     "Combustiveis": [
         {
             "TipoCombustivel": "Gasóleo simples",
-            "Preco": "2,149 €/litro",
+            "Preco": "2,049 €/litro",
             "DataAtualizacao": "2026-10-26 09:20",
         },
         {
             "TipoCombustivel": "Gasolina simples 95",
-            "Preco": "1,959 €/litro",
+            "Preco": "1,859 €/litro",
             "DataAtualizacao": "2026-10-26 09:20",
         },
         {
             "TipoCombustivel": "GNC (gás natural comprimido) - €/kg",
-            "Preco": "2,108 €/kg",
+            "Preco": "1,998 €/kg",
             "DataAtualizacao": "2026-10-26 04:35",
         },
     ],
@@ -232,12 +236,12 @@ def _pmd_row(day: str, fuel: str, mean: str) -> dict[str, Any]:
         "Data": day,
         "TipoCombustivel": fuel,
         "UnidadeMedida": "litro",
-        "NumPostos": 1703,
+        "NumPostos": 1500,
         "PrecoMedio": f"{mean} €",
-        "PrecoMedioSDesc": "2,232 €",
-        "DescPadrao": "0,069 €",
-        "PrecoMin": "1,949 €",
-        "PrecoMax": "2,449 €",
+        "PrecoMedioSDesc": "1,999 €",
+        "DescPadrao": "0,051 €",
+        "PrecoMin": "1,701 €",
+        "PrecoMax": "2,301 €",
         "PrecoMedioC4": f"{mean}3 €",
     }
 
@@ -245,14 +249,14 @@ def _pmd_row(day: str, fuel: str, mean: str) -> dict[str, Any]:
 # Three days, two fuels: with a page size of 2 dates this takes two pages.
 _PMD_PAGES = {
     "1": [
-        _pmd_row("2026-10-23", "Gasóleo simples", "2,175"),
-        _pmd_row("2026-10-23", "Gasolina simples 95", "2,094"),
-        _pmd_row("2026-10-24", "Gasóleo simples", "2,174"),
-        _pmd_row("2026-10-24", "Gasolina simples 95", "2,092"),
+        _pmd_row("2026-10-23", "Gasóleo simples", "1,975"),
+        _pmd_row("2026-10-23", "Gasolina simples 95", "1,894"),
+        _pmd_row("2026-10-24", "Gasóleo simples", "1,974"),
+        _pmd_row("2026-10-24", "Gasolina simples 95", "1,892"),
     ],
     "2": [
-        _pmd_row("2026-10-25", "Gasóleo simples", "2,174"),
-        _pmd_row("2026-10-25", "Gasolina simples 95", "2,091"),
+        _pmd_row("2026-10-25", "Gasóleo simples", "1,974"),
+        _pmd_row("2026-10-25", "Gasolina simples 95", "1,891"),
     ],
 }
 
@@ -309,7 +313,7 @@ def _default_routes() -> dict[str, Callable[[dict[str, str]], _FakeResponse]]:
         )
 
     def detail(params: dict[str, str]) -> _FakeResponse:
-        if params["id"] == "93269":
+        if params["id"] == "10001":
             return _FakeResponse(200, _ok(_STATION_DETAIL))
         return _FakeResponse(200, _ok(_UNKNOWN_STATION))
 
@@ -386,9 +390,9 @@ def _endpoints(session: _FakeSession) -> list[str]:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("1,959 €", (1.959, None)),
-        ("2,149 €/litro", (2.149, "litro")),
-        ("3,124 €/kg", (3.124, "kg")),
+        ("1,859 €", (1.859, None)),
+        ("2,049 €/litro", (2.049, "litro")),
+        ("3,024 €/kg", (3.024, "kg")),
         ("1.234,5 €", (1234.5, None)),
         ("0.5", (0.5, None)),
         ("-", (None, None)),
@@ -722,7 +726,12 @@ def test_fuel_types() -> None:
 def test_id_name_catalogues_are_memoised() -> None:
     """Brands, station types and districts are read once per client."""
     client, session = _client()
-    assert client.brands()["name"].tolist() == ["AUCHAN", "BP", "GALP", "PRIO"]
+    assert client.brands()["name"].tolist() == [
+        "MARCA A",
+        "MARCA B",
+        "MARCA C",
+        "MARCA D",
+    ]
     assert client.station_types()["id"].tolist() == [1, 2, 3]
     assert client.districts().loc[1, "name"] == "Lisboa"
     client.districts()
@@ -745,7 +754,7 @@ def test_resolve_names_and_ids() -> None:
     client, session = _client()
     assert client._resolve([3201, "2101", "GASOLEO SIMPLES"], "fuel") == [3201, 2101]
     assert client._resolve(None, "fuel") == []
-    assert client._resolve_one("galp", "brand") == 29
+    assert client._resolve_one("marca c", "brand") == 29
     assert client._resolve_one(None, "brand") is None
     assert client._resolve_one("Auto-estrada", "station type") == 1
     assert _endpoints(session).count("GetTiposCombustiveis") == 1
@@ -802,7 +811,7 @@ def test_stations_pages_and_parses(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     assert frame["price"].dtype == "float64"
     cheapest = frame[frame["fuel"] == "Gasolina simples 95"].iloc[0]
-    assert cheapest["price"] == pytest.approx(1.959)
+    assert cheapest["price"] == pytest.approx(1.859)
     assert cheapest["price_unit"] == "litro"
     assert cheapest["updated_at"] == pd.Timestamp("2026-10-26 09:20")
     assert frame["station_id"].dtype == "int64"
@@ -840,15 +849,15 @@ def test_stations_none_found_is_empty() -> None:
 def test_station_details() -> None:
     """GetDadosPosto becomes a Station with parsed prices."""
     client, _ = _client()
-    info = client.station(93269)
+    info = client.station(10001)
     assert isinstance(info, Station)
-    assert info.name == "AUCHAN Paço de Arcos"
+    assert info.name == "MARCA A Vila Teste"
     assert info.municipality == "Oeiras"
     assert info.opening_hours["sunday"] == "Aberto 24 horas"
     assert info.services == ["Calibragem de pneus"]
     assert info.payment_methods == ["Dinheiro"]
     assert info.notes is None
-    assert info.prices[2]["price"] == pytest.approx(2.108)
+    assert info.prices[2]["price"] == pytest.approx(1.998)
     assert info.prices[2]["price_unit"] == "kg"
 
 
@@ -862,7 +871,7 @@ def test_station_unknown_id_raises() -> None:
 def test_station_prices_frame() -> None:
     """The price board comes back as a tidy frame."""
     client, _ = _client()
-    frame = client.station_prices(93269)
+    frame = client.station_prices(10001)
     assert frame.columns.tolist() == [
         "station_id",
         "fuel",
@@ -870,7 +879,7 @@ def test_station_prices_frame() -> None:
         "price_unit",
         "updated_at",
     ]
-    assert frame["price"].tolist() == pytest.approx([2.149, 1.959, 2.108])
+    assert frame["price"].tolist() == pytest.approx([2.049, 1.859, 1.998])
     assert pd.api.types.is_datetime64_any_dtype(frame["updated_at"])
 
 
@@ -895,12 +904,12 @@ def test_daily_averages_pages_by_date(monkeypatch: pytest.MonkeyPatch) -> None:
     assert frame["date"].min() == pd.Timestamp("2026-10-23")
     assert frame["num_stations"].dtype == "int64"
     first = frame[frame["fuel"] == "Gasóleo simples"].iloc[0]
-    assert first["mean_price"] == pytest.approx(2.175)
-    assert first["mean_price_4dp"] == pytest.approx(2.1753)
-    assert first["price_std"] == pytest.approx(0.069)
-    assert first["mean_price_before_discount"] == pytest.approx(2.232)
-    assert first["min_price"] == pytest.approx(1.949)
-    assert first["max_price"] == pytest.approx(2.449)
+    assert first["mean_price"] == pytest.approx(1.975)
+    assert first["mean_price_4dp"] == pytest.approx(1.9753)
+    assert first["price_std"] == pytest.approx(0.051)
+    assert first["mean_price_before_discount"] == pytest.approx(1.999)
+    assert first["min_price"] == pytest.approx(1.701)
+    assert first["max_price"] == pytest.approx(2.301)
     for col in core._PMD_PRICES:
         assert frame[col].dtype == "float64"
 
@@ -909,7 +918,7 @@ def test_daily_averages_stops_on_no_result(monkeypatch: pytest.MonkeyPatch) -> N
     """A full last page is followed by a "Nenhum" page, which ends the loop."""
     monkeypatch.setattr(core, "_PMD_PAGE", 1)
     routes = _default_routes()
-    pages = {"1": [_pmd_row("2026-10-25", "Gasóleo simples", "2,174")]}
+    pages = {"1": [_pmd_row("2026-10-25", "Gasóleo simples", "1,974")]}
     routes["PMD"] = lambda p: _FakeResponse(
         200, _ok(pages[p["pagina"]]) if p["pagina"] in pages else _NONE_FOUND
     )
@@ -951,7 +960,7 @@ def test_writers(tmp_path: Path) -> None:
     """Each writer fetches the named dataset and writes the file."""
     client, _ = _client()
     csv = client.to_csv(tmp_path / "s.csv", "stations", fuels=3201)
-    assert pd.read_csv(csv)["price"].tolist() == pytest.approx([1.959, 1.969, 2.149])
+    assert pd.read_csv(csv)["price"].tolist() == pytest.approx([1.859, 1.869, 2.049])
     client.to_excel(tmp_path / "d.xlsx", "districts")
     client.to_parquet(
         tmp_path / "p.parquet", "daily-averages", start="2026-10-19", end="2026-10-26"
@@ -985,7 +994,7 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> core._Cli:
 def test_cli_catalogues(cli: core._Cli) -> None:
     """Catalogue commands print tables."""
     assert "Gasolina simples 95" in fire.Fire(cli, command=["fuel-types"])
-    assert "GALP" in fire.Fire(cli, command=["brands"])
+    assert "MARCA C" in fire.Fire(cli, command=["brands"])
     assert "Auto-estrada" in fire.Fire(cli, command=["station-types"])
     assert "Porto" in fire.Fire(cli, command=["districts"])
     out = fire.Fire(cli, command=["municipalities", "--district", "Lisboa"])
@@ -1005,7 +1014,7 @@ def test_cli_stations_and_outputs(cli: core._Cli, tmp_path: Path) -> None:
             "Oeiras",
         ],
     )
-    assert "2.149" in out
+    assert "2.049" in out
     for name in ("s.csv", "s.xlsx", "s.parquet", "s.json"):
         message = fire.Fire(
             cli, command=["stations", "--fuels", "3201,2101", "--out", name]
@@ -1021,14 +1030,14 @@ def test_cli_stations_and_outputs(cli: core._Cli, tmp_path: Path) -> None:
 
 def test_cli_station(cli: core._Cli, tmp_path: Path) -> None:
     """The station command prints details and the price board, or writes the board."""
-    out = fire.Fire(cli, command=["station", "93269"])
-    assert out.startswith("AUCHAN Paço de Arcos (AUCHAN")
+    out = fire.Fire(cli, command=["station", "10001"])
+    assert out.startswith("MARCA A Vila Teste (MARCA A")
     assert "Calibragem de pneus" in out
-    assert "2.108" in out
-    fire.Fire(cli, command=["station", "93269", "--out", "board.csv"])
+    assert "1.998" in out
+    fire.Fire(cli, command=["station", "10001", "--out", "board.csv"])
     assert pd.read_csv(tmp_path / "outputs" / "board.csv")[
         "station_id"
-    ].unique().tolist() == [93269]
+    ].unique().tolist() == [10001]
 
 
 def test_cli_daily_averages(cli: core._Cli) -> None:
@@ -1330,12 +1339,12 @@ def test_tidy_daily_averages_melts_measures(monkeypatch: pytest.MonkeyPatch) -> 
     pd.testing.assert_frame_equal(frame, expected)
     stations = frame[frame["variable"] == "num_stations"]
     assert stations["unit"].isna().all()
-    assert stations["value"].eq(1703.0).all()
+    assert stations["value"].eq(1500.0).all()
     mean = frame[
         (frame["variable"] == "mean_price") & (frame["fuel"] == "Gasóleo simples")
     ]
     assert mean["unit"].unique().tolist() == ["EUR/litro"]
-    assert mean["value"].iloc[0] == pytest.approx(2.175)
+    assert mean["value"].iloc[0] == pytest.approx(1.975)
 
 
 def test_tidy_stations_and_station_prices() -> None:
@@ -1345,10 +1354,10 @@ def test_tidy_stations_and_station_prices() -> None:
     assert frame.columns.tolist() == ["date", "station_id", "fuel", "value", "unit"]
     assert frame["date"].dtype == "datetime64[ns]"
     assert _string_dtyped(frame, ["station_id", "fuel", "unit"])
-    assert frame["station_id"].tolist() == ["93269", "93269", "94254"]
+    assert frame["station_id"].tolist() == ["10001", "10001", "10002"]
     assert frame["unit"].tolist() == ["EUR/litro"] * 3
     assert frame["date"].iloc[0] == pd.Timestamp("2026-10-26 09:20")
-    board = client.station_prices(93269, tidy=True)
+    board = client.station_prices(10001, tidy=True)
     # Sorted by fuel: "GNC ..." sorts before "Gasóleo ..." (upper-case N).
     assert board["unit"].tolist() == ["EUR/kg", "EUR/litro", "EUR/litro"]
     # The default output is unchanged.
@@ -1380,7 +1389,7 @@ def test_as_polars(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert isinstance(tidy, pl.DataFrame)
     assert tidy.columns == ["date", "fuel", "variable", "value", "unit"]
-    board = client.station_prices(93269, as_polars=True)
+    board = client.station_prices(10001, as_polars=True)
     assert isinstance(board, pl.DataFrame)
 
     monkeypatch.setitem(sys.modules, "polars", None)
@@ -1410,15 +1419,15 @@ def _pmd_routes(pages: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
 def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
     """First run, append-only-new, revision overwrite, idempotent rerun."""
     csv = tmp_path / "pmd.csv"
-    day1 = [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]
+    day1 = [_pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
     client, _ = _client(routes=_pmd_routes({"1": day1}))
     first = client.update_csv(csv, "daily_averages", tidy=tidy)
     assert len(first) == (len(core._PMD_MEASURES) if tidy else 1)
 
     # A new day, plus a revised mean price for the stored day.
     day2 = [
-        _pmd_row("2026-10-23", "Gasóleo simples", "2,185"),
-        _pmd_row("2026-10-24", "Gasóleo simples", "2,174"),
+        _pmd_row("2026-10-23", "Gasóleo simples", "1,985"),
+        _pmd_row("2026-10-24", "Gasóleo simples", "1,974"),
     ]
     client, _ = _client(routes=_pmd_routes({"1": day2}))
     changed = client.update_csv(csv, "daily-averages", tidy=tidy)
@@ -1431,9 +1440,9 @@ def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
         rev = stored[
             (stored["date"] == "2026-10-23") & (stored["variable"] == "mean_price")
         ]
-        assert rev["value"].item() == pytest.approx(2.185)
+        assert rev["value"].item() == pytest.approx(1.985)
     else:
-        assert stored["mean_price"].tolist() == pytest.approx([2.185, 2.174])
+        assert stored["mean_price"].tolist() == pytest.approx([1.985, 1.974])
         assert stored["num_stations"].dtype == "int64"
 
     before = csv.read_bytes()
@@ -1455,21 +1464,21 @@ def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
 
     routes = _default_routes()
     moved = [dict(r) for r in _STATION_ROWS]
-    moved[1] |= {"Preco": "1,979 €", "DataAtualizacao": "2026-10-27 08:00"}
+    moved[1] |= {"Preco": "1,879 €", "DataAtualizacao": "2026-10-27 08:00"}
     routes["PesquisarPostos"] = lambda _p: _FakeResponse(200, _ok(moved))
     client, _ = _client(routes=routes)
     changed = client.update_csv(csv, "stations")
-    assert changed["price"].tolist() == pytest.approx([1.979])
+    assert changed["price"].tolist() == pytest.approx([1.879])
     stored = pd.read_csv(csv)
     assert len(stored) == 4
-    assert stored[stored["station_id"] == 94254]["price"].tolist() == pytest.approx(
-        [1.969, 1.979]
+    assert stored[stored["station_id"] == 10002]["price"].tolist() == pytest.approx(
+        [1.869, 1.879]
     )
 
 
 def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
     """new_observations works on frames and paths; revisions are optional."""
-    routes = _pmd_routes({"1": [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]})
+    routes = _pmd_routes({"1": [_pmd_row("2026-10-23", "Gasóleo simples", "1,975")]})
     client, _ = _client(routes=routes)
     have = client.daily_averages()
     assert client.new_observations(have).empty
@@ -1494,7 +1503,7 @@ def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
 def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
     """A CSV in the other shape (tidy or not) raises and is left untouched."""
     csv = tmp_path / "pmd.csv"
-    day = [_pmd_row("2026-10-23", "Gasóleo simples", "2,175")]
+    day = [_pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
     client, _ = _client(routes=_pmd_routes({"1": day}))
     client.update_csv(csv, "daily_averages", tidy=tidy)
     before = csv.read_bytes()
@@ -1509,9 +1518,9 @@ def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
 def test_cli_update_csv_station_prices(cli: core._Cli) -> None:
     """update-csv keeps one station's board, given --station-id."""
     command = ["update-csv", "b.csv", "--dataset", "station-prices"]
-    status = fire.Fire(cli, command=[*command, "--station-id", "93269"])
+    status = fire.Fire(cli, command=[*command, "--station-id", "10001"])
     assert status.startswith("Wrote 3 new/revised rows")
-    status = fire.Fire(cli, command=[*command, "--station-id", "93269"])
+    status = fire.Fire(cli, command=[*command, "--station-id", "10001"])
     assert status.startswith("Wrote 0 new/revised rows")
     with pytest.raises(ValueError, match="needs --station-id"):
         fire.Fire(cli, command=command)
@@ -1534,7 +1543,7 @@ def test_cli_tidy_parquet_and_update_csv(cli: core._Cli, tmp_path: Path) -> None
     )  # fmt: skip
     assert out == f"Wrote {Path('outputs') / 'pmd.parquet'}"
     assert "variable" in pd.read_parquet(tmp_path / "outputs" / "pmd.parquet").columns
-    board = fire.Fire(cli, command=["station", "93269", "--tidy", "--out", "b.csv"])
+    board = fire.Fire(cli, command=["station", "10001", "--tidy", "--out", "b.csv"])
     assert board == f"Wrote {Path('outputs') / 'b.csv'}"
 
     status = fire.Fire(

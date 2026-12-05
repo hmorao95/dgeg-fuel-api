@@ -117,8 +117,11 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 
 - Never hit the network. Stub `session.get` with the fake session in
   `tests/test_dgeg_fuel.py` (`_FakeSession`, `_client`), whose canned payloads
-  are copied from real API answers. `_client` swaps in a no-op `Throttle` so
-  tests do not sleep; throttle tests build the real one.
+  are synthetic: the API's shape with made-up stations, brands and prices
+  (`tests/NOTICE.md`). Never paste or trim real API answers into the tests
+  (DGEG asks that its information be reproduced faithfully); write made-up
+  payloads of the same shape. `_client` swaps in a no-op `Throttle` so tests
+  do not sleep; throttle tests build the real one.
 - CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
 - Add tests for every new behavior; keep coverage healthy.
 
