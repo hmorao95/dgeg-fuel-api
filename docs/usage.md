@@ -193,3 +193,42 @@ full traceback goes to the log (visible with `--log-level debug`, always kept in
 - **Times.** `updated_at` is the station's last report, in Portuguese local time.
 - **Coverage.** The portal covers the 18 districts of mainland Portugal; the
   Azores and Madeira are not included.
+
+## Data and terms
+
+The package's MIT License covers the code only, not the data. The data are ©
+Direção-Geral de Energia e Geologia (DGEG). The portal
+(<https://precoscombustiveis.dgeg.gov.pt/>, read 10 December 2026) states that
+its information is free and may be used freely. Reuse must:
+
+- identify DGEG as the source of the data;
+- give the date and time of the last price update;
+- reproduce all the information faithfully.
+
+These conditions are the defaults of the Portuguese law on reusing
+public-sector information, Lei n.º 26/2016 as amended by Lei n.º 68/2021
+(which transposes the EU Open Data Directive, 2019/1024):
+
+- documents that a public body publishes online may be reused for commercial
+  or non-commercial purposes, free of charge, without asking for permission
+  (articles 19.º(1), 21.º(1) and 23.º(3)(a));
+- whoever reuses them must cite the source and the date of the last update, and
+  must not alter the information or distort its meaning (article 19.º(5));
+- a public body may not invoke its database right to stop reuse
+  (article 19.º(10)).
+
+DGEG publishes no separate licence (no Creative Commons or similar). The
+portal's footer reads "All Rights Reserved" and says the site's content is
+protected by copyright. Article 21.º(1) makes an exception for documents
+clearly protected by copyright, but the portal's own statement that its
+information may be used freely settles the question for the price data.
+
+To credit DGEG, keep the `updated_at` column next to the prices (for daily
+averages, the `date` of each average) and cite, for example:
+
+> Source: Direção-Geral de Energia e Geologia (DGEG), Preços dos Combustíveis
+> Online, <https://precoscombustiveis.dgeg.gov.pt/>; prices as last updated at
+> the time given in `updated_at`.
+
+The client uses the portal's undocumented JSON API and identifies itself with a
+User-Agent naming this package. Not affiliated with or endorsed by DGEG.

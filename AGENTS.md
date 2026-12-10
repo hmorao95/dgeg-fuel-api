@@ -98,10 +98,13 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   429/5xx retries and the API's
   `{"status", "mensagem", "resultado"}` envelope ("Nenhum ..." means an empty
   result). Tests stub `session.get`; never hit the network in tests.
-- **No caching**: the client never stores API answers on disk (provider terms
-  restrict storing their content); do not add a response cache back. The only
-  memo is the in-memory, per-client `_memo` of catalogue answers used for name
-  resolution.
+- **No caching**: the client never stores API answers on disk; do not add a
+  response cache back. This follows the owner's rule for all the API wrappers
+  (2026-12-05): no wrapper keeps provider data on disk by itself. It is not a
+  DGEG requirement: DGEG's terms and Lei n.º 26/2016 allow reuse and storage,
+  provided DGEG is credited, the update time is given and the data are
+  reproduced faithfully (README, "Data and terms"). The only memo is the
+  in-memory, per-client `_memo` of catalogue answers used for name resolution.
 - **Portuguese**: the API's field names and values are Portuguese. Output
   columns are English snake_case; values (fuel, brand, place names) are kept as
   the API sends them. Portuguese words that codespell flags go in

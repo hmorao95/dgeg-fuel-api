@@ -38,16 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   v0.2.10), for its `RateLimit`, shared `Throttle` and `get_with_retries`.
 - README: the "License" section is now "Data and terms". The MIT License
   covers the code only; DGEG's reuse conditions (credit DGEG, give the date and
-  time of the last price update, reproduce faithfully; read 2026-12-05) and
-  the undocumented API are stated.
+  time of the last price update, reproduce faithfully; read 2026-12-10) and
+  the undocumented API are stated. The section gives the legal basis of those
+  conditions (Lei n.º 26/2016, articles 19.º, 21.º and 23.º, as amended by
+  Lei n.º 68/2021), explains the portal's "All Rights Reserved" footer and
+  suggests a credit line. The usage docs have the same section.
 
 ### Removed
 
-- **Breaking:** the optional on-disk response cache is gone. Provider terms
-  restrict storing their content, so the wrapper no longer keeps API answers
-  on disk. Removed: the `cache_dir` and `cache_ttl_hours` arguments of
-  `DGEGFuel` (and its `cache_dir` / `cache_ttl_seconds` attributes). Every call
-  goes to the API; with a cache directory set, a repeat request used to be
+- **Breaking:** the optional on-disk response cache is gone. None of the
+  author's API wrappers keeps provider data on disk by itself any more, so
+  this one no longer keeps API answers on disk either (DGEG's own terms do not
+  forbid storing its data). Removed: the `cache_dir` and `cache_ttl_hours`
+  arguments of `DGEGFuel` (and its `cache_dir` / `cache_ttl_seconds`
+  attributes). Every call goes to the API; with a cache directory set, a repeat request used to be
   served from disk and is now sent again. The one-request-per-second limit
   (`RATE_LIMIT`, enforced by the shared throttle) still applies to every
   request. Catalogue answers used to resolve names are still remembered in
