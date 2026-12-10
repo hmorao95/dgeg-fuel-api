@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
 ### Changed
 
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
@@ -220,7 +222,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
   GitHub Actions CI and publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.1...v0.3.2
