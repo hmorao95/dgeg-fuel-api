@@ -1,0 +1,124 @@
+"""Tests for :mod:`dgeg_fuel.incremental`: update_csv and new_observations; no network."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pandas as pd
+import pytest
+
+from dgeg_fuel import (
+    frames,
+)
+from fakes import (
+    STATION_ROWS,
+    FakeResponse,
+    default_routes,
+    make_client,
+    ok,
+    pmd_routes,
+    pmd_row,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
+    """First run, append-only-new, revision overwrite, idempotent rerun."""
+    csv = tmp_path / "pmd.csv"
+    day1 = [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
+    client, _ = make_client(routes=pmd_routes({"1": day1}))
+    first = client.update_csv(csv, "daily_averages", tidy=tidy)
+    assert len(first) == (len(frames._PMD_MEASURES) if tidy else 1)
+
+    # A new day, plus a revised mean price for the stored day.
+    day2 = [
+        pmd_row("2026-10-23", "Gasóleo simples", "1,985"),
+        pmd_row("2026-10-24", "Gasóleo simples", "1,974"),
+    ]
+    client, _ = make_client(routes=pmd_routes({"1": day2}))
+    changed = client.update_csv(csv, "daily-averages", tidy=tidy)
+    # Untidy: 1 revised row + 1 new row. Tidy: mean_price and mean_price_4dp
+    # revised on the 23rd + every measure of the 24th.
+    assert len(changed) == (2 + len(frames._PMD_MEASURES) if tidy else 2)
+    stored = pd.read_csv(csv)
+    assert len(stored) == (2 * len(frames._PMD_MEASURES) if tidy else 2)
+    if tidy:
+        rev = stored[
+            (stored["date"] == "2026-10-23") & (stored["variable"] == "mean_price")
+        ]
+        assert rev["value"].item() == pytest.approx(1.985)
+    else:
+        assert stored["mean_price"].tolist() == pytest.approx([1.985, 1.974])
+        assert stored["num_stations"].dtype == "int64"
+
+    before = csv.read_bytes()
+    assert client.update_csv(csv, "daily_averages", tidy=tidy).empty
+    assert csv.read_bytes() == before
+
+    # A later pull covering only the 24th keeps the 23rd's history.
+    client, _ = make_client(routes=pmd_routes({"1": day2[1:]}))
+    assert client.update_csv(csv, "daily_averages", tidy=tidy).empty
+    assert csv.read_bytes() == before
+
+
+def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
+    """Station prices form a log: a new updated_at appends, ids round-trip."""
+    csv = tmp_path / "prices.csv"
+    client, _ = make_client()
+    assert len(client.update_csv(csv, "stations")) == 3
+    assert client.update_csv(csv, "stations").empty
+
+    routes = default_routes()
+    moved = [dict(r) for r in STATION_ROWS]
+    moved[1] |= {"Preco": "1,879 €", "DataAtualizacao": "2026-10-27 08:00"}
+    routes["PesquisarPostos"] = lambda _p: FakeResponse(200, ok(moved))
+    client, _ = make_client(routes=routes)
+    changed = client.update_csv(csv, "stations")
+    assert changed["price"].tolist() == pytest.approx([1.879])
+    stored = pd.read_csv(csv)
+    assert len(stored) == 4
+    assert stored[stored["station_id"] == 10002]["price"].tolist() == pytest.approx(
+        [1.869, 1.879]
+    )
+
+
+def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
+    """new_observations works on frames and paths; revisions are optional."""
+    routes = pmd_routes({"1": [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]})
+    client, _ = make_client(routes=routes)
+    have = client.daily_averages()
+    assert client.new_observations(have).empty
+    assert len(client.new_observations(tmp_path / "none.csv")) == 1
+    altered = have.copy()
+    altered.loc[0, "mean_price"] = 9.0
+    assert len(client.new_observations(altered)) == 1
+    assert client.new_observations(altered, include_revisions=False).empty
+    csv = tmp_path / "have.csv"
+    have.to_csv(csv, index=False)
+    assert client.new_observations(str(csv)).empty
+
+
+def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
+    """A catalogue has no time key to upsert on."""
+    client, _ = make_client()
+    with pytest.raises(ValueError, match="time key"):
+        client.update_csv(tmp_path / "f.csv", "fuel_types")
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
+    """A CSV in the other shape (tidy or not) raises and is left untouched."""
+    csv = tmp_path / "pmd.csv"
+    day = [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
+    client, _ = make_client(routes=pmd_routes({"1": day}))
+    client.update_csv(csv, "daily_averages", tidy=tidy)
+    before = csv.read_bytes()
+    stored = "tidy" if tidy else "default"
+    with pytest.raises(ValueError, match=f"holds a {stored} extract"):
+        client.update_csv(csv, "daily_averages", tidy=not tidy)
+    with pytest.raises(ValueError, match=f"holds a {stored} extract"):
+        client.new_observations(pd.read_csv(csv), tidy=not tidy)
+    assert csv.read_bytes() == before

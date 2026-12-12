@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Code moved to the standard wrapper layout: `core.py` is split into
+  `cli.py` (the CLI), `client.py` (`DGEGFuel`), `exceptions.py`
+  (`DGEGError`), `models.py` (`Station`), `parsing.py`, `frames.py` and
+  `incremental.py`, and `__version__` is defined in `dgeg_fuel/__init__.py`.
+  The console script now targets `dgeg_fuel.cli:cli`, which also writes
+  UTF-8 when its output is piped. Public imports from `dgeg_fuel` are
+  unchanged; `dgeg_fuel.core` is gone.
+
 - Contributor tooling only: `CLAUDE.md` now just points to `AGENTS.md`, which
   gains "Writing for human readers" and "Code review" sections; an
   `.editorconfig` and a pull-request template are added. The pre-commit hooks

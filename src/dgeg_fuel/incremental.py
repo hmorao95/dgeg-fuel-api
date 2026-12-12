@@ -1,0 +1,208 @@
+"""
+Helpers for incremental updates of a stored extract; no HTTP.
+
+:meth:`dgeg_fuel.DGEGFuel.update_csv` and
+:meth:`dgeg_fuel.DGEGFuel.new_observations` use them to find the key columns
+of a dataset, read a stored CSV back with the right dtypes and pick the new
+and revised rows.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path  # Cross-platform filesystem paths for the outputs.
+from typing import Any  # Typing helpers.
+
+import pandas as pd  # The core tabular data type used throughout the package.
+
+from dgeg_fuel.frames import _PMD_MEASURES
+
+# Datasets with a time key, which update_csv / new_observations can upsert.
+_UPDATABLE = ("daily_averages", "stations", "station_prices")
+
+# Value-like columns: compared for revisions, never part of the row key.
+_VALUE_COLUMNS = frozenset({"value", "unit", "price", "price_unit", *_PMD_MEASURES})
+# Station attributes carried along with a price but not identifying it.
+_ATTRIBUTE_COLUMNS = frozenset(
+    {
+        "name",
+        "brand",
+        "station_type",
+        "district",
+        "municipality",
+        "address",
+        "locality",
+        "postal_code",
+        "latitude",
+        "longitude",
+    }
+)
+# Time columns of a key: parsed back to datetimes and sorted last.
+_TIME_COLUMNS = ("date", "updated_at")
+
+
+def _key_columns(frame: pd.DataFrame) -> list[str]:
+    """
+    Return the columns that identify a row of an updatable dataset.
+
+    Everything that is not a value or unit column nor a station attribute:
+    ``date, fuel`` (daily averages), ``station_id, fuel, updated_at`` (station
+    prices), or the dimension columns plus ``date`` in the tidy shape.
+
+    Args:
+        frame (pd.DataFrame): A fetched frame.
+
+    Returns:
+        list[str]: The key columns, in frame order.
+    """
+    return [
+        str(c)
+        for c in frame.columns
+        if c not in _VALUE_COLUMNS and c not in _ATTRIBUTE_COLUMNS
+    ]
+
+
+def _sort_order(key: list[str]) -> list[str]:
+    """
+    Order key columns for sorting: dimensions first, time last.
+
+    Args:
+        key (list[str]): The key columns.
+
+    Returns:
+        list[str]: The same columns with ``date``/``updated_at`` at the end.
+    """
+    return [c for c in key if c not in _TIME_COLUMNS] + [
+        c for c in key if c in _TIME_COLUMNS
+    ]
+
+
+def _key_as_text(frame: pd.DataFrame, key: list[str]) -> pd.DataFrame:
+    """
+    Copy ``frame`` with its key in a comparable form.
+
+    Time keys become ``datetime64[ns]``; the others become text, so an id read
+    back from a CSV as an integer still matches the fresh value.
+
+    Args:
+        frame (pd.DataFrame): The frame to normalise.
+        key (list[str]): The key columns.
+
+    Returns:
+        pd.DataFrame: A normalised copy.
+    """
+    out = frame.copy()
+    for col in key:
+        if col in _TIME_COLUMNS:
+            out[col] = pd.to_datetime(out[col]).astype("datetime64[ns]")
+        else:
+            out[col] = out[col].astype(str)
+    return out
+
+
+def _read_existing(
+    existing: pd.DataFrame | str | Path, fresh: pd.DataFrame, key: list[str]
+) -> pd.DataFrame:
+    """
+    Load a prior extract (frame or CSV path) in a form comparable to ``fresh``.
+
+    Key columns are read as text and normalised by :func:`_key_as_text`; the
+    other columns get the dtypes of ``fresh`` (numbers, datetimes, strings),
+    which a CSV round-trip loses.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
+        fresh (pd.DataFrame): The fresh pull (gives the dtypes).
+        key (list[str]): The key columns.
+
+    Returns:
+        pd.DataFrame: A normalised copy; empty with ``fresh``'s columns when
+        the file is missing.
+
+    Raises:
+        ValueError: If ``existing`` is in the other shape than ``fresh`` (a
+            default extract updated with ``tidy=True``, or the reverse): the
+            keys of one shape are not columns of the other.
+    """
+    if isinstance(existing, (str, Path)):
+        path = Path(existing)
+        if not path.exists():
+            return fresh.iloc[0:0].copy()
+        frame = pd.read_csv(path, dtype=dict.fromkeys(key, str))
+        source = str(path)
+    else:
+        frame = existing.copy()
+        source = "the existing extract"
+    # Only the tidy shape has a ``value`` column.
+    stored_tidy = "value" in frame.columns
+    if len(frame.columns) and stored_tidy != ("value" in fresh.columns):
+        shape = "tidy" if stored_tidy else "default"
+        flag = "with" if stored_tidy else "without"
+        msg = f"{source} holds a {shape} extract; update it {flag} tidy=True"
+        raise ValueError(msg)
+    for col in fresh.columns:
+        if col not in frame.columns or col in key:
+            continue
+        if pd.api.types.is_datetime64_any_dtype(fresh[col]):
+            frame[col] = pd.to_datetime(frame[col]).astype("datetime64[ns]")
+        elif pd.api.types.is_numeric_dtype(fresh[col]):
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        elif isinstance(fresh[col].dtype, pd.StringDtype):
+            frame[col] = frame[col].astype(pd.StringDtype())
+    return _key_as_text(frame, [c for c in key if c in frame.columns])
+
+
+def _same(a: pd.Series[Any], b: pd.Series[Any]) -> pd.Series[bool]:
+    """
+    Compare two aligned columns; two missing values count as equal.
+
+    Args:
+        a (pd.Series[Any]): Fresh values.
+        b (pd.Series[Any]): Stored values.
+
+    Returns:
+        pd.Series[bool]: True where the values match (or both are missing).
+    """
+    if pd.api.types.is_numeric_dtype(a) or pd.api.types.is_numeric_dtype(b):
+        a = pd.to_numeric(a, errors="coerce")
+        b = pd.to_numeric(b, errors="coerce")
+    else:
+        a = a.astype(pd.StringDtype())
+        b = b.astype(pd.StringDtype())
+    both_missing = a.isna() & b.isna()
+    return (a == b).fillna(value=False).astype(bool) | both_missing
+
+
+def _select_new(
+    fresh: pd.DataFrame,
+    existing: pd.DataFrame,
+    key: list[str],
+    *,
+    include_revisions: bool = True,
+) -> pd.DataFrame:
+    """
+    Return the rows of ``fresh`` that are new (or revised) versus ``existing``.
+
+    Args:
+        fresh (pd.DataFrame): The fresh pull.
+        existing (pd.DataFrame): The prior extract, normalised by
+            :func:`_read_existing`.
+        key (list[str]): The key columns.
+        include_revisions (bool): Also select rows whose values changed.
+
+    Returns:
+        pd.DataFrame: The subset of ``fresh`` to add or upsert.
+    """
+    if existing.empty or fresh.empty:
+        return fresh.reset_index(drop=True)
+    values = [c for c in fresh.columns if c in _VALUE_COLUMNS and c in existing.columns]
+    prior = existing[[*key, *values]].drop_duplicates(subset=key, keep="last")
+    prior = prior.rename(columns={c: f"_prev_{c}" for c in values})
+    merged = _key_as_text(fresh[[*key, *values]], key).merge(
+        prior, on=key, how="left", indicator=True
+    )
+    selected = merged["_merge"] == "left_only"
+    if include_revisions:
+        stored = ~selected
+        for col in values:
+            selected |= stored & ~_same(merged[col], merged[f"_prev_{col}"])
+    return fresh[selected.to_numpy()].reset_index(drop=True)

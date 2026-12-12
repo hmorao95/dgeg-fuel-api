@@ -2,9 +2,9 @@
 Public package interface for :mod:`dgeg_fuel`.
 
 This package wraps the API behind the Portuguese DGEG fuel-price portal
-(precoscombustiveis.dgeg.gov.pt). The implementation lives in
-:mod:`dgeg_fuel.core`; the names most callers need are re-exported here, so
-``from dgeg_fuel import DGEGFuel`` is enough.
+(precoscombustiveis.dgeg.gov.pt). The client lives in :mod:`dgeg_fuel.client`,
+the command line in :mod:`dgeg_fuel.cli`; the names most callers need are
+re-exported here, so ``from dgeg_fuel import DGEGFuel`` is enough.
 
 Exports:
     DGEGFuel: The client for the catalogues, station prices, station details and
@@ -20,16 +20,13 @@ Exports:
 
 from __future__ import annotations
 
-from wrapkit.http import RateLimitError
+from dgeg_fuel.cli import main
+from dgeg_fuel.client import EARLIEST_DAILY_AVERAGE, RATE_LIMIT, DGEGFuel
+from dgeg_fuel.exceptions import DGEGError, RateLimitError
+from dgeg_fuel.models import Station
 
-from dgeg_fuel.core import (
-    EARLIEST_DAILY_AVERAGE,
-    RATE_LIMIT,
-    DGEGError,
-    DGEGFuel,
-    Station,
-    main,
-)
+#: The package version (kept equal to pyproject.toml and CITATION.cff).
+__version__ = "0.4.0"
 
 __all__ = [
     "EARLIEST_DAILY_AVERAGE",

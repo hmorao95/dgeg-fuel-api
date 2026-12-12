@@ -21,7 +21,9 @@ Repository = "https://github.com/hmorao95/dgeg-fuel-api"
 "Data source" = "https://precoscombustiveis.dgeg.gov.pt/"
 
 [project.scripts]
-dgeg-fuel = "dgeg_fuel.core:main"
+# cli(), not main() directly: the console-script wrapper passes the entry
+# point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
+dgeg-fuel = "dgeg_fuel.cli:cli"
 
 [project.optional-dependencies]
 # as_polars=True output; pyarrow (for the conversion) is already a runtime dependency.

@@ -1,9 +1,9 @@
 # Test payloads: synthetic
 
-The canned API answers in `test_dgeg_fuel.py` (`_FUELS`, `_BRANDS`,
-`_STATION_TYPES`, `_DISTRICTS`, `_MUNICIPALITIES`, `_STATION_ROWS`,
-`_STATION_DETAIL`, `_pmd_row`, `_PMD_PAGES` and the payloads built inside
-tests) are synthetic. They copy the shape of the DGEG API's answers: the
+The canned API answers in `fakes.py` (`FUELS`, `BRANDS`,
+`STATION_TYPES`, `DISTRICTS`, `MUNICIPALITIES`, `STATION_ROWS`,
+`STATION_DETAIL`, `pmd_row`, `PMD_PAGES`) and the payloads built inside
+the tests are synthetic. They copy the shape of the DGEG API's answers: the
 success envelope, the field names, Portuguese price text (`"1,859 €"`,
 `"2,049 €/litro"`), timestamps and paging.
 

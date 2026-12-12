@@ -15,9 +15,23 @@ export and a python-fire CLI.
 
 Layout:
 
-- `src/dgeg_fuel/`: the package (`core.py` is the whole implementation;
-  `__init__.py` re-exports; `__main__.py` enables `python -m`).
-- `tests/`: network-mocked pytest suite (no API calls), plus one live smoke test
+- `src/dgeg_fuel/`: the package.
+  - `__init__.py` re-exports the public names and defines `__version__`.
+  - `__main__.py` enables `python -m dgeg_fuel`.
+  - `cli.py` is the python-fire CLI: the `_Cli` facade, `main()` and `cli()`,
+    the console-script target.
+  - `client.py` holds `DGEGFuel`, `RATE_LIMIT` and `EARLIEST_DAILY_AVERAGE`;
+    it is the only module that makes HTTP requests.
+  - `exceptions.py` holds `DGEGError` and re-exports wrapkit's
+    `RateLimitError`.
+  - `models.py` holds the `Station` record.
+  - `parsing.py` parses the API's answers: price text, name folding, filter
+    arguments, dates, the column maps and the envelope check.
+  - `frames.py` builds the tidy shape and converts to polars.
+  - `incremental.py` holds the `update_csv` / `new_observations` helpers.
+- `tests/`: network-mocked pytest suite (no API calls), one
+  `test_<module>.py` per module, the fake session in `fakes.py`, shared
+  fixtures in `conftest.py`, and one live smoke test in `test_live.py`,
   deselected by default.
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 - `docs/`: Sphinx site (PyData theme, MyST Markdown pages, autodoc API
@@ -30,7 +44,7 @@ pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
 `main()` runner, `outputs/` routing, the tidy shape and polars conversion. Fix
 shared bugs there, release a tag, then bump the pin here. The HTTP layer uses
 wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
-`core.py`, one request per second, shared by every client under the host key);
+`client.py`, one request per second, shared by every client under the host key);
 `_request` keeps the envelope checks. There is no response cache.
 The writers (JSON keeps non-ASCII text, Excel keeps the default
 sheet name) and the incremental helpers (dtype restoration and the
@@ -124,13 +138,14 @@ versions in `uv.lock` if it moved them past those.
 ## Tests
 
 - Never hit the network. Stub `session.get` with the fake session in
-  `tests/test_dgeg_fuel.py` (`_FakeSession`, `_client`), whose canned payloads
+  `tests/fakes.py` (`FakeSession`, `make_client`), whose canned payloads
   are synthetic: the API's shape with made-up stations, brands and prices
   (`tests/NOTICE.md`). Never paste or trim real API answers into the tests
   (DGEG asks that its information be reproduced faithfully); write made-up
-  payloads of the same shape. `_client` swaps in a no-op `Throttle` so tests
+  payloads of the same shape. `make_client` swaps in a no-op `Throttle` so tests
   do not sleep; throttle tests build the real one.
-- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(dgeg_cli._Cli, command=[...])`, or
+  use the `cli` fixture in `tests/conftest.py`.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Dependencies
@@ -179,11 +194,13 @@ versions in `uv.lock` if it moved them past those.
   1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
      section and update the compare links at the bottom;
   2. bump the version in **`pyproject.toml`**, **`CITATION.cff`**, the README
-     citation line, and **`uv.lock`** (`uv lock`);
+     citation line, `__version__` in **`src/dgeg_fuel/__init__.py`**, and
+     **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
 - Releases are GitHub releases only: the package is not on PyPI, so a GitHub
   release does **not** publish anywhere. `.github/workflows/publish.yml` runs
   only by hand (`gh workflow run publish.yml --ref vX.Y.Z`), once a PyPI
   Trusted Publisher and the `pypi` environment exist; run from a tag, it first
-  checks that the tag, `pyproject` and `CITATION` versions agree.
+  checks that the tag, `pyproject`, `CITATION` and `__version__` versions
+  agree.
