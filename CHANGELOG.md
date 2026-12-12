@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Contributor tooling only: `CLAUDE.md` now just points to `AGENTS.md`, which
+  gains "Writing for human readers" and "Code review" sections; an
+  `.editorconfig` and a pull-request template are added. The pre-commit hooks
+  are pinned to commit SHAs and also validate `pyproject.toml`, check `uv.lock`
+  and lint the workflows (zizmor, actionlint, check-github-workflows).
+
+### Security
+
+- The workflows pin every action to a commit SHA, check out without keeping
+  the token, and run with read-only permissions unless a job needs more.
+  Dependabot waits seven days before proposing a new release.
+
 ## [0.4.0] - 2026-12-10
 
 ### Changed
