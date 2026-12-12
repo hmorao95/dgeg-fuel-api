@@ -1,11 +1,13 @@
 # dgeg-fuel-api
 
 [![CI](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -234,6 +236,54 @@ then open `docs/_build/html/index.html`. The site (Sphinx, with an API reference
 generated from the docstrings) is not hosted anywhere: CI builds it on every push
 and pull request, and keeps the HTML as a downloadable `docs-html` artifact of the
 run.
+
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `dgeg_fuel.cli:cli`.
+
+```text
+src/dgeg_fuel/
+  __init__.py          Public package interface for `dgeg_fuel`.
+  __main__.py          Run the command-line interface as `python -m dgeg_fuel`.
+  cli.py               Command-line interface of `dgeg_fuel`, built with
+                       python-fire.
+  client.py            Client and helpers for the Portuguese DGEG fuel-price
+                       portal.
+  exceptions.py        Exceptions raised by `dgeg_fuel`.
+  frames.py            Tidy output and polars conversion; no HTTP.
+  incremental.py       Helpers for incremental updates of a stored extract; no
+                       HTTP.
+  models.py            Typed records returned by `dgeg_fuel.DGEGFuel`.
+  parsing.py           Pure helpers that read the DGEG API's answers; no HTTP.
+tests/
+  conftest.py          Shared pytest fixtures: the CLI facade over the fake
+                       API, and logger cleanup.
+  fakes.py             Synthetic DGEG answers and a fake `requests.Session` for
+                       the tests.
+  test_cli.py          Tests for `dgeg_fuel.cli`; the network is faked
+                       throughout.
+  test_client.py       Tests for `dgeg_fuel.client`; the network is faked
+                       throughout.
+  test_exceptions.py   Tests for `dgeg_fuel.exceptions`.
+  test_frames.py       Tests for `dgeg_fuel.frames`: tidy output and polars; no
+                       network.
+  test_incremental.py  Tests for `dgeg_fuel.incremental`: update_csv and
+                       new_observations; no network.
+  test_init.py         Tests for the package interface: exports and versions.
+  test_live.py         Live smoke test against the real DGEG API (run with
+                       `pytest -m live`).
+  test_main.py         Tests for `python -m dgeg_fuel`.
+  test_models.py       Tests for `dgeg_fuel.models`.
+  test_parsing.py      Tests for `dgeg_fuel.parsing`; no network.
+docs/                  Sphinx site.
+```
+
+<!-- docs-layout-end -->
 
 ## Development
 
