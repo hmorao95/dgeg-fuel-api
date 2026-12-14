@@ -23,6 +23,7 @@ import pandas as pd
 import polars as pl
 import pytest
 import requests
+from openpyxl import load_workbook
 from wrapkit.http import Throttle
 
 from dgeg_fuel import RATE_LIMIT, DGEGError, DGEGFuel, RateLimitError, Station, core
@@ -1005,6 +1006,51 @@ def test_cli_stations_and_outputs(cli: core._Cli, tmp_path: Path) -> None:
     nested.parent.mkdir()
     fire.Fire(cli, command=["districts", "--out", str(nested)])
     assert nested.exists()
+
+
+_FORMULA = '=HYPERLINK("http://x","y")'
+
+
+def _formula_frame(**_kwargs: Any) -> pd.DataFrame:
+    """Stand in for a dataset: formula-like text in a value and a header."""
+    return pd.DataFrame({"=1+1": [_FORMULA], "value": [1.5]})
+
+
+def _assert_formulas_are_text(path: Path) -> None:
+    """Check the workbook stores the formula-like text as text, not formulas."""
+    sheet = load_workbook(path)["Sheet1"]
+    header, cell = sheet["A1"], sheet["A2"]
+    assert (header.value, header.data_type) == ("=1+1", "s")
+    assert (cell.value, cell.data_type) == (_FORMULA, "s")
+    assert sheet["B1"].value == "value"
+    assert sheet.max_column == 2
+
+
+def test_to_excel_writes_formulas_as_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """to_excel stores text starting with ``=``, header included, as text."""
+    client, _ = _client()
+    monkeypatch.setattr(client, "districts", _formula_frame)
+    _assert_formulas_are_text(client.to_excel(tmp_path / "f.xlsx", "districts"))
+
+
+def test_cli_writes_excel_formulas_as_text(
+    cli: core._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--out x.xlsx`` stores text starting with ``=`` as text."""
+    monkeypatch.setattr(cli._dgeg, "districts", _formula_frame)
+    fire.Fire(cli, command=["districts", "--out", "f.xlsx"])
+    _assert_formulas_are_text(tmp_path / "outputs" / "f.xlsx")
+
+
+def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:
+    """A ``.xls`` or ``.csv`` name is refused, as pandas refused it, not written."""
+    client, _ = _client()
+    for name in ("f.xls", "f.csv"):
+        with pytest.raises(ValueError, match="No engine for filetype"):
+            client.to_excel(tmp_path / name, "districts")
+        assert not (tmp_path / name).exists()
 
 
 def test_cli_station(cli: core._Cli, tmp_path: Path) -> None:

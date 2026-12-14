@@ -1241,7 +1241,7 @@ class DGEGFuel:
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_excel(path, index=False)
+        _write_excel(frame, path)
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
@@ -1707,6 +1707,38 @@ def _select_new(
         for col in values:
             selected |= stored & ~_same(merged[col], merged[f"_prev_{col}"])
     return fresh[selected.to_numpy()].reset_index(drop=True)
+
+
+def _write_excel(frame: pd.DataFrame, path: Path) -> None:
+    """
+    Write ``frame`` to an ``.xlsx`` workbook, keeping formula-like text as text.
+
+    The data comes from a third party, and openpyxl stores any string that
+    starts with ``=`` as a formula, as does xlsxwriter, which pandas would pick
+    instead when it is installed; a value such as ``=HYPERLINK(...)`` would then
+    run when the workbook is opened. The engine is fixed to openpyxl, a
+    dependency, and every cell it marked as a formula, header row included, is
+    turned back into the text it came from. The sheet keeps pandas' default
+    name, ``Sheet1``, and the index stays out.
+
+    Args:
+        frame (pd.DataFrame): The dataset to write.
+        path (Path): The destination ``.xlsx`` path.
+
+    Raises:
+        ValueError: If the extension is not one pandas writes with openpyxl
+            (``.xlsx``, ``.xlsm``), with pandas' own message; a fixed engine
+            would otherwise write a workbook under a ``.xls`` or ``.csv`` name.
+    """
+    if path.suffix not in {".xlsx", ".xlsm"}:
+        msg = f"No engine for filetype: '{path.suffix.removeprefix('.')}'"
+        raise ValueError(msg)
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        frame.to_excel(writer, index=False, sheet_name="Sheet1")
+        for row in writer.sheets["Sheet1"].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
 
 
 def _configure_logging(level: str = "WARNING", log_file: str | None = None) -> None:

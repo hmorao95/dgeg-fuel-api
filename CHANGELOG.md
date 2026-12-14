@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - The workflows pin every action to a commit SHA, check out without keeping
   the token, and run with read-only permissions unless a job needs more.
   Dependabot waits seven days before proposing a new release.
+- `DGEGFuel.to_excel` and the CLI's `--out` with an `.xlsx` name stored text
+  starting with `=` as a live formula, so a value from the API such as
+  `=HYPERLINK(...)`, in a cell or a column header, would run when the
+  workbook was opened. It is now stored as text. Excel files are always
+  written with openpyxl, even when xlsxwriter is installed; the sheet name
+  (`Sheet1`) and the missing index are unchanged, and a `.xls` name still
+  raises `ValueError`.
+- Requires `wrapkit>=0.5,<0.6` from PyPI (was the v0.3.1 git tag), for
+  wrapkit 0.4.1's fixes: a key logged on a child logger reached the console
+  and `--log-file` unmasked, and an unexpected CLI error printed its
+  traceback, with any key in a URL, in clear; it is now masked and exits 1.
 
 ## [0.4.0] - 2026-12-10
 
