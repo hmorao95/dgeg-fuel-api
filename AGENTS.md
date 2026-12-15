@@ -26,9 +26,10 @@ Layout:
   artifact; it is not deployed. Keep the usage page in step with the README.
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
-`main()` runner, `outputs/` routing, the tidy shape and polars conversion. Fix
-shared bugs there, release a tag, then bump the pin here. The HTTP layer uses
+required from PyPI (`>=0.5,<0.6`) in `pyproject.toml`: the package logger, CLI
+logging, the `main()` runner, `outputs/` routing, the tidy shape and polars
+conversion. Fix shared bugs there, release a version, then raise the
+requirement here. The HTTP layer uses
 wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
 `core.py`, one request per second, shared by every client under the host key);
 `_request` keeps the envelope checks. There is no response cache.
