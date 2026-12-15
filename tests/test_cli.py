@@ -14,6 +14,8 @@ import pytest
 
 from dgeg_fuel import cli as dgeg_cli
 from fakes import (
+    assert_formulas_are_text,
+    formula_frame,
     make_client,
 )
 
@@ -57,6 +59,15 @@ def test_cli_stations_and_outputs(cli: dgeg_cli._Cli, tmp_path: Path) -> None:
     nested.parent.mkdir()
     fire.Fire(cli, command=["districts", "--out", str(nested)])
     assert nested.exists()
+
+
+def test_cli_writes_excel_formulas_as_text(
+    cli: dgeg_cli._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--out x.xlsx`` stores text starting with ``=`` as text."""
+    monkeypatch.setattr(cli._dgeg, "districts", formula_frame)
+    fire.Fire(cli, command=["districts", "--out", "f.xlsx"])
+    assert_formulas_are_text(tmp_path / "outputs" / "f.xlsx")
 
 
 def test_cli_station(cli: dgeg_cli._Cli, tmp_path: Path) -> None:

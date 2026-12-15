@@ -13,6 +13,7 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
+from openpyxl import load_workbook
 from wrapkit.http import Throttle
 
 from dgeg_fuel import (
@@ -22,6 +23,7 @@ from dgeg_fuel import client as dgeg_client
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     import requests
 
@@ -387,3 +389,22 @@ def pmd_routes(pages: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
         200, ok(pages[p["pagina"]]) if p["pagina"] in pages else NONE_FOUND
     )
     return routes
+
+
+# Formula-like text from the API, which Excel output must keep as text.
+FORMULA = '=HYPERLINK("http://x","y")'
+
+
+def formula_frame(**_kwargs: Any) -> pd.DataFrame:
+    """Stand in for a dataset: formula-like text in a value and a header."""
+    return pd.DataFrame({"=1+1": [FORMULA], "value": [1.5]})
+
+
+def assert_formulas_are_text(path: Path) -> None:
+    """Check the workbook stores the formula-like text as text, not formulas."""
+    sheet = load_workbook(path)["Sheet1"]
+    header, cell = sheet["A1"], sheet["A2"]
+    assert (header.value, header.data_type) == ("=1+1", "s")
+    assert (cell.value, cell.data_type) == (FORMULA, "s")
+    assert sheet["B1"].value == "value"
+    assert sheet.max_column == 2

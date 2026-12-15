@@ -27,7 +27,8 @@ Layout:
   - `models.py` holds the `Station` record.
   - `parsing.py` parses the API's answers: price text, name folding, filter
     arguments, dates, the column maps and the envelope check.
-  - `frames.py` builds the tidy shape and converts to polars.
+  - `frames.py` builds the tidy shape, converts to polars and writes Excel
+    with formula-like text kept as text.
   - `incremental.py` holds the `update_csv` / `new_observations` helpers.
 - `tests/`: network-mocked pytest suite (no API calls), one
   `test_<module>.py` per module, the fake session in `fakes.py`, shared
@@ -40,10 +41,10 @@ Layout:
   artifact; it is not deployed. Keep the usage page in step with the README.
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-pinned by git tag in `pyproject.toml`: the package logger, CLI logging, the
-`main()` runner, `outputs/` routing, the tidy shape and polars conversion. Fix
-shared bugs there, release a tag, then bump the pin here. The HTTP layer uses
-wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
+required from PyPI (`>=0.5,<0.6`) in `pyproject.toml`: the package logger, CLI
+logging, the `main()` runner, `outputs/` routing, the tidy shape and polars
+conversion. Fix shared bugs there, release a version, then raise the
+requirement here. The HTTP layer uses wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
 `client.py`, one request per second, shared by every client under the host key);
 `_request` keeps the envelope checks. There is no response cache.
 The writers (JSON keeps non-ASCII text, Excel keeps the default

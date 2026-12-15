@@ -25,8 +25,10 @@ from fakes import (
     NONE_FOUND,
     FakeResponse,
     FakeSession,
+    assert_formulas_are_text,
     default_routes,
     endpoints,
+    formula_frame,
     make_client,
     ok,
     pmd_row,
@@ -557,6 +559,24 @@ def test_writers(tmp_path: Path) -> None:
     assert len(pd.read_parquet(tmp_path / "p.parquet")) == 4
     client.to_json(tmp_path / "f.json", "fuel_types")
     assert "Gasóleo simples" in (tmp_path / "f.json").read_text("utf-8")
+
+
+def test_to_excel_writes_formulas_as_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """to_excel stores text starting with ``=``, header included, as text."""
+    client, _ = make_client()
+    monkeypatch.setattr(client, "districts", formula_frame)
+    assert_formulas_are_text(client.to_excel(tmp_path / "f.xlsx", "districts"))
+
+
+def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:
+    """A ``.xls`` or ``.csv`` name is refused, as pandas refused it, not written."""
+    client, _ = make_client()
+    for name in ("f.xls", "f.csv"):
+        with pytest.raises(ValueError, match="No engine for filetype"):
+            client.to_excel(tmp_path / name, "districts")
+        assert not (tmp_path / name).exists()
 
 
 def test_writers_reject_unknown_dataset(tmp_path: Path) -> None:

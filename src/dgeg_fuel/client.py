@@ -62,7 +62,7 @@ from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries
 from wrapkit.log import package_logger
 
 from dgeg_fuel.exceptions import DGEGError
-from dgeg_fuel.frames import _finish, _tidy_daily, _tidy_prices
+from dgeg_fuel.frames import _finish, _tidy_daily, _tidy_prices, _write_excel
 from dgeg_fuel.incremental import (
     _UPDATABLE,
     _key_as_text,
@@ -989,7 +989,7 @@ class DGEGFuel:
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_excel(path, index=False)
+        _write_excel(frame, path)
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 

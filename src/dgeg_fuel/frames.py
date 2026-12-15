@@ -1,5 +1,5 @@
 """
-Tidy output and polars conversion; no HTTP.
+Tidy output, polars conversion and the Excel writer; no HTTP.
 
 ``tidy=True`` reshapes station prices and daily averages into the long shape
 shared with the author's other API wrappers (through :func:`wrapkit.frames.tidy_frame`),
@@ -19,6 +19,8 @@ from wrapkit.frames import tidy_frame
 from dgeg_fuel.parsing import _PMD_PRICES
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     # polars is an optional extra; only its type is needed at check time.
     import polars as pl
 
@@ -119,3 +121,35 @@ def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFr
     """
     # wrapkit imports polars (an optional extra) only when asked.
     return _to_polars(frame, "dgeg-fuel-api") if as_polars else frame
+
+
+def _write_excel(frame: pd.DataFrame, path: Path) -> None:
+    """
+    Write ``frame`` to an ``.xlsx`` workbook, keeping formula-like text as text.
+
+    The data comes from a third party, and openpyxl stores any string that
+    starts with ``=`` as a formula, as does xlsxwriter, which pandas would pick
+    instead when it is installed; a value such as ``=HYPERLINK(...)`` would then
+    run when the workbook is opened. The engine is fixed to openpyxl, a
+    dependency, and every cell it marked as a formula, header row included, is
+    turned back into the text it came from. The sheet keeps pandas' default
+    name, ``Sheet1``, and the index stays out.
+
+    Args:
+        frame (pd.DataFrame): The dataset to write.
+        path (Path): The destination ``.xlsx`` path.
+
+    Raises:
+        ValueError: If the extension is not one pandas writes with openpyxl
+            (``.xlsx``, ``.xlsm``), with pandas' own message; a fixed engine
+            would otherwise write a workbook under a ``.xls`` or ``.csv`` name.
+    """
+    if path.suffix not in {".xlsx", ".xlsm"}:
+        msg = f"No engine for filetype: '{path.suffix.removeprefix('.')}'"
+        raise ValueError(msg)
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        frame.to_excel(writer, index=False, sheet_name="Sheet1")
+        for row in writer.sheets["Sheet1"].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
