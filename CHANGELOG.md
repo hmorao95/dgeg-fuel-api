@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`).
 - Code moved to the standard wrapper layout: `core.py` is split into
   `cli.py` (the CLI), `client.py` (`DGEGFuel`), `exceptions.py`
   (`DGEGError`), `models.py` (`Station`), `parsing.py`, `frames.py` and
