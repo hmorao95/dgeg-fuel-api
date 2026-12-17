@@ -37,11 +37,11 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 - `docs/`: Sphinx site (PyData theme, MyST Markdown pages, autodoc API
   reference; `docs` dependency group). CI builds it in
-  `.github/workflows/docs.yml` and uploads the HTML as the `docs-html`
-  artifact; it is not deployed. Keep the usage page in step with the README.
+  `.github/workflows/docs.yml` and publishes it from `main` to GitHub Pages
+  (https://hmorao95.github.io/dgeg-fuel-api/). Keep the usage page in step with the README.
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI (`>=0.5,<0.6`) in `pyproject.toml`: the package logger, CLI
+required from PyPI (`>=0.7,<0.8`) in `pyproject.toml`: the package logger, CLI
 logging, the `main()` runner, `outputs/` routing, the tidy shape and polars
 conversion. Fix shared bugs there, release a version, then raise the
 requirement here. The HTTP layer uses wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in

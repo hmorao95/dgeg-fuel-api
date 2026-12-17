@@ -34,5 +34,5 @@ uv run --group docs sphinx-build docs docs/_build/html
 ```
 
 Then open `docs/_build/html/index.html`. CI builds the site on every push and
-pull request (warnings are errors) and keeps the HTML as a downloadable
-`docs-html` artifact of the run; it is not deployed.
+pull request (warnings are errors) and publishes it from `main` to
+<https://hmorao95.github.io/dgeg-fuel-api/>.

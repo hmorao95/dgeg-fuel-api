@@ -1,7 +1,7 @@
 # dgeg-fuel-api
 
 [![CI](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml)
-[![Docs](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml)
+[![Docs](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml/badge.svg)](https://hmorao95.github.io/dgeg-fuel-api/)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -231,11 +231,12 @@ kept in `--log-file`).
 
 ## Documentation
 
-Documentation: build locally with `uv run --group docs sphinx-build docs docs/_build/html`,
-then open `docs/_build/html/index.html`. The site (Sphinx, with an API reference
-generated from the docstrings) is not hosted anywhere: CI builds it on every push
-and pull request, and keeps the HTML as a downloadable `docs-html` artifact of the
-run.
+The documentation (installation, usage guide, API reference generated from the
+docstrings, glossary and changelog) is published at <https://hmorao95.github.io/dgeg-fuel-api/>.
+CI builds it on every push and pull request, with warnings as errors, and
+publishes it from `main`. To build it locally, run
+`uv run --group docs sphinx-build docs docs/_build/html`, then open
+`docs/_build/html/index.html`.
 
 ## Layout
 
