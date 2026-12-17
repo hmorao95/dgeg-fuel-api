@@ -238,6 +238,54 @@ publishes it from `main`. To build it locally, run
 `uv run --group docs sphinx-build docs docs/_build/html`, then open
 `docs/_build/html/index.html`.
 
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `dgeg_fuel.cli:cli`.
+
+```text
+src/dgeg_fuel/
+  __init__.py          Public package interface for `dgeg_fuel`.
+  __main__.py          Run the command-line interface as `python -m dgeg_fuel`.
+  cli.py               Command-line interface of `dgeg_fuel`, built with
+                       python-fire.
+  client.py            Client and helpers for the Portuguese DGEG fuel-price
+                       portal.
+  exceptions.py        Exceptions raised by `dgeg_fuel`.
+  frames.py            Tidy output and polars conversion; no HTTP.
+  incremental.py       Helpers for incremental updates of a stored extract; no
+                       HTTP.
+  models.py            Typed records returned by `dgeg_fuel.DGEGFuel`.
+  parsing.py           Pure helpers that read the DGEG API's answers; no HTTP.
+tests/
+  conftest.py          Shared pytest fixtures: the CLI facade over the fake
+                       API, and logger cleanup.
+  fakes.py             Synthetic DGEG answers and a fake `requests.Session` for
+                       the tests.
+  test_cli.py          Tests for `dgeg_fuel.cli`; the network is faked
+                       throughout.
+  test_client.py       Tests for `dgeg_fuel.client`; the network is faked
+                       throughout.
+  test_exceptions.py   Tests for `dgeg_fuel.exceptions`.
+  test_frames.py       Tests for `dgeg_fuel.frames`: tidy output and polars; no
+                       network.
+  test_incremental.py  Tests for `dgeg_fuel.incremental`: update_csv and
+                       new_observations; no network.
+  test_init.py         Tests for the package interface: exports and versions.
+  test_live.py         Live smoke test against the real DGEG API (run with
+                       `pytest -m live`).
+  test_main.py         Tests for `python -m dgeg_fuel`.
+  test_models.py       Tests for `dgeg_fuel.models`.
+  test_parsing.py      Tests for `dgeg_fuel.parsing`; no network.
+docs/                  Sphinx site.
+```
+
+<!-- docs-layout-end -->
+
 ## Development
 
 ```bash

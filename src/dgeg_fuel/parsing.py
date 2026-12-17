@@ -1,0 +1,220 @@
+"""
+Pure helpers that read the DGEG API's answers; no HTTP.
+
+They fold names for matching, parse Portuguese price text ("1,959 €",
+"2,149 €/litro") to floats, normalise filter arguments and dates, build the
+price board of a :class:`~dgeg_fuel.models.Station` and tell an error envelope
+from a "nothing found" one. The column maps rename the API's Portuguese field
+names to snake_case English.
+"""
+
+from __future__ import annotations
+
+import datetime as dt  # Default date ranges and date parsing.
+import re  # Splits price text into number and unit.
+import unicodedata  # Strips accents when matching names against the catalogues.
+from typing import TYPE_CHECKING, Any  # Typing helpers.
+
+import pandas as pd  # The core tabular data type used throughout the package.
+
+if TYPE_CHECKING:
+    from dgeg_fuel.models import Station
+
+# The API's "nothing found" messages all start with this word.
+_NO_RESULT = "nenhum"
+
+# "1,959 €", "2,149 €/litro", "3,124 €/kg": a number, the euro sign, an
+# optional "/unit".
+_PRICE = re.compile(r"^\s*(?P<num>-?[\d.,]+)\s*€?\s*(?:/\s*(?P<unit>\S+))?\s*$")
+
+# Column renames from the API's Portuguese field names to snake_case English.
+_STATION_COLUMNS = {
+    "Id": "station_id",
+    "Nome": "name",
+    "Marca": "brand",
+    "TipoPosto": "station_type",
+    "Combustivel": "fuel",
+    "Preco": "price",
+    "DataAtualizacao": "updated_at",
+    "Distrito": "district",
+    "Municipio": "municipality",
+    "Morada": "address",
+    "Localidade": "locality",
+    "CodPostal": "postal_code",
+    "Latitude": "latitude",
+    "Longitude": "longitude",
+}
+_PMD_COLUMNS = {
+    "Data": "date",
+    "TipoCombustivel": "fuel",
+    "UnidadeMedida": "unit",
+    "NumPostos": "num_stations",
+    "PrecoMedio": "mean_price",
+    "PrecoMedioSDesc": "mean_price_before_discount",
+    "DescPadrao": "price_std",
+    "PrecoMin": "min_price",
+    "PrecoMax": "max_price",
+    "PrecoMedioC4": "mean_price_4dp",
+}
+# Every PMD column that holds a price as text ("2,155 €").
+_PMD_PRICES = [
+    "mean_price",
+    "mean_price_before_discount",
+    "price_std",
+    "min_price",
+    "max_price",
+    "mean_price_4dp",
+]
+
+
+# --------------------------------------------------------------------------- #
+# Parsing helpers
+# --------------------------------------------------------------------------- #
+def _normalise(text: str) -> str:
+    """
+    Fold a name for matching: strip accents, casefold and collapse spaces.
+
+    Args:
+        text (str): A catalogue name or a user-supplied name.
+
+    Returns:
+        str: The folded form, so ``"GASOLEO  simples"`` equals ``"Gasóleo simples"``.
+    """
+    decomposed = unicodedata.normalize("NFKD", text)
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(stripped.casefold().split())
+
+
+def _parse_price(text: object) -> tuple[float | None, str | None]:
+    """
+    Split a Portuguese price string into a float in euros and its unit.
+
+    The API writes prices with a decimal comma and a euro sign, sometimes with a
+    unit: ``"1,959 €"``, ``"2,149 €/litro"``, ``"3,124 €/kg"``. A dot is read as
+    a thousands separator only when a comma is also present.
+
+    Args:
+        text (object): The raw value (normally a string; anything else, or text
+            that is not a price, yields ``(None, None)``).
+
+    Returns:
+        tuple[float | None, str | None]: The price and the unit after the slash
+        (``None`` when the text has none).
+    """
+    if not isinstance(text, str):
+        return None, None
+    found = _PRICE.match(text)
+    if not found:
+        return None, None
+    number = found.group("num")
+    if "," in number:
+        number = number.replace(".", "").replace(",", ".")
+    try:
+        value = float(number)
+    except ValueError:
+        return None, found.group("unit")
+    return value, found.group("unit")
+
+
+def _price_column(series: pd.Series[Any]) -> pd.Series[float]:
+    """
+    Parse a column of price strings to floats (missing where unparseable).
+
+    Args:
+        series (pd.Series[Any]): Raw price strings.
+
+    Returns:
+        pd.Series[float]: The prices in euros.
+    """
+    return pd.to_numeric(series.map(lambda v: _parse_price(v)[0]), errors="coerce")
+
+
+def _as_list(values: object) -> list[object]:
+    """
+    Turn a scalar, a comma-separated string or an iterable into a flat list.
+
+    Fire hands ``--fuels 3201,2101`` over as a tuple and ``--fuels "Gasóleo
+    simples"`` as a string, so both shapes must be accepted.
+
+    Args:
+        values (object): ``None``, an int, a string (possibly comma-separated),
+            or an iterable of those.
+
+    Returns:
+        list[object]: The individual values, with blank strings dropped.
+    """
+    if values is None:
+        return []
+    if isinstance(values, str):
+        return [v.strip() for v in values.split(",") if v.strip()]
+    if isinstance(values, (list, tuple, set, frozenset)):
+        return [item for v in values for item in _as_list(v)]
+    return [values]
+
+
+def _to_date(value: str | dt.date | None, default: dt.date) -> dt.date:
+    """
+    Parse an ISO date string (or pass a date through), with a default.
+
+    Args:
+        value (str | dt.date | None): ``"YYYY-MM-DD"``, a date, or ``None``.
+        default (dt.date): Returned when ``value`` is ``None``.
+
+    Returns:
+        dt.date: The date.
+
+    Raises:
+        ValueError: If the string is not an ISO date.
+    """
+    if value is None:
+        return default
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value))
+    except ValueError as exc:
+        msg = f"Not an ISO date (YYYY-MM-DD): {value!r}"
+        raise ValueError(msg) from exc
+
+
+def _prices_frame(info: Station) -> pd.DataFrame:
+    """
+    Build the price-board frame of a :class:`Station`.
+
+    Args:
+        info (Station): A station read with :meth:`DGEGFuel.station`.
+
+    Returns:
+        pd.DataFrame: Columns ``station_id``, ``fuel``, ``price`` (EUR),
+        ``price_unit`` and ``updated_at``.
+    """
+    frame = pd.DataFrame(
+        info.prices, columns=["fuel", "price", "price_unit", "updated_at"]
+    )
+    frame["price"] = pd.to_numeric(frame["price"], errors="coerce")
+    frame["updated_at"] = pd.to_datetime(frame["updated_at"])
+    frame.insert(0, "station_id", info.id)
+    return frame
+
+
+def _is_error(payload: dict[str, Any]) -> bool:
+    """
+    Tell whether an API envelope reports an error.
+
+    ``status: true`` is an answer, and so is ``status: false`` with a
+    "Nenhum ..." message (nothing matched); any other ``status: false`` is an
+    error.
+
+    Args:
+        payload (dict[str, Any]): The decoded ``{"status", "mensagem",
+            "resultado"}`` envelope.
+
+    Returns:
+        bool: True for an error envelope.
+    """
+    if payload.get("status") is True:
+        return False
+    message = str(payload.get("mensagem") or "")
+    return not message.casefold().startswith(_NO_RESULT)

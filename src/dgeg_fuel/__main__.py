@@ -1,14 +1,10 @@
 """
-Module entry point enabling ``python -m dgeg_fuel``.
+Run the command-line interface as ``python -m dgeg_fuel``.
 
-Running the package as a module delegates to :func:`dgeg_fuel.core.main`, which
-launches the Fire-generated command-line interface, the same as the
-``dgeg-fuel`` console script.
+The ``dgeg-fuel`` console script runs the same :func:`dgeg_fuel.cli.cli`.
 """
 
-from __future__ import annotations
-
-from dgeg_fuel.core import main
+from dgeg_fuel.cli import cli
 
 if __name__ == "__main__":
-    main()
+    cli()
