@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The documentation is published to GitHub Pages, at
+  <https://hmorao95.github.io/dgeg-fuel-api/>: the Docs workflow deploys the site
+  on pushes to `main` instead of keeping it as a `docs-html` run artifact.
+  Pull requests still only build it.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`).
 - Contributor tooling only: `CLAUDE.md` now just points to `AGENTS.md`, which
