@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
+- `DGEGFuel` is built on wrapkit's `BaseClient` (`wrapkit.client`), which
+  now provides the session handling, the User-Agent, the timeout, the
+  throttle and the retries. The constructor, methods, return values,
+  exceptions and their messages, the rate limit, the log lines and the CLI
+  are unchanged: `max_retries` and `backoff` still apply to the next request
+  when changed, redirects are still not followed, a session the client
+  creates still sends `dgeg-fuel-api/<version> (+<url>)` and
+  `Accept: application/json`, and `throttle` can still be replaced. Small
+  differences:
+  - the client can be closed (`close()`, or a `with` block), which closes a
+    session it created; assigning `session` closes that session too;
+  - `repr(client)` reads `DGEGFuel(timeout=30.0, max_retries=3, backoff=1.0)`,
+    and the client has `user_agent`, `retries` and `connect_timeout`
+    attributes;
+  - a caller's session that still carries requests' own User-Agent
+    (`python-requests/...`) sends the client's instead; a session with any
+    other User-Agent keeps it;
+  - a transport error is re-raised as a copy of the same type, without its
+    chained cause.
 - The documentation is published to GitHub Pages, at
   <https://hmorao95.github.io/dgeg-fuel-api/>: the Docs workflow deploys the site
   on pushes to `main` instead of keeping it as a `docs-html` run artifact.
