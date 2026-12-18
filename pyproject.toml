@@ -14,7 +14,7 @@ dependencies = [
     "pyarrow>=15.0",
     # Shared plumbing. 0.4.1 masks secrets in child loggers and unexpected CLI
     # errors; 0.5 is the current minor.
-    "wrapkit>=0.7,<0.8",
+    "wrapkit>=0.8,<0.9",
 ]
 
 [project.urls]
