@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - The documentation is published to GitHub Pages, at
   <https://hmorao95.github.io/dgeg-fuel-api/>: the Docs workflow deploys the site
   on pushes to `main` instead of keeping it as a `docs-html` run artifact.
