@@ -1,5 +1,5 @@
 """
-Client and helpers for the Portuguese DGEG fuel-price portal.
+This module holds the client and helpers for the Portuguese DGEG fuel-price portal.
 
 The Direção-Geral de Energia e Geologia (DGEG) runs
 `precoscombustiveis.dgeg.gov.pt <https://precoscombustiveis.dgeg.gov.pt/>`_,
@@ -46,53 +46,70 @@ Command line:
     dgeg-fuel daily-averages --fuels 3201,2101 --start 2024-01-01 --out pmd.csv
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt  # Default date ranges and date parsing.
-import importlib.metadata  # The package version, for the User-Agent.
-import json  # Builds the in-memory catalogue memo key.
-from pathlib import Path  # Cross-platform filesystem paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload, override  # Typing helpers.
+import datetime as dt  # For default date ranges and date parsing
+import importlib.metadata  # For the package version in the User-Agent
+import json  # For the in-memory catalogue memo key
+from pathlib import Path  # For the output file paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose JSON and keyword types
+    Literal,  # For the ``as_polars`` overloads
+    overload,  # For the pandas or polars return types
+    override,  # For the hooks that override the base client
+)
 
-import pandas as pd  # The core tabular data type used throughout the package.
+import pandas as pd  # For the DataFrames the client returns
 
 # Shared plumbing of the author's API wrappers: the client base class (session,
 # throttle, retries), rate limits and logging.
-from wrapkit.client import BaseClient
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.log import package_logger
-
-from dgeg_fuel.exceptions import DGEGError
-from dgeg_fuel.frames import _finish, _tidy_daily, _tidy_prices, _write_excel
-from dgeg_fuel.incremental import (
-    _UPDATABLE,
-    _key_as_text,
-    _key_columns,
-    _read_existing,
-    _select_new,
-    _sort_order,
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.http import (
+    RateLimit,  # For the request rate limit
+    RetryPolicy,  # For the retry rules
 )
-from dgeg_fuel.models import Station
+from wrapkit.log import package_logger  # For the package logger
+
+from dgeg_fuel.exceptions import DGEGError  # For the package error
+from dgeg_fuel.frames import (
+    _finish,  # For pandas or polars output
+    _tidy_daily,  # For the tidy daily averages
+    _tidy_prices,  # For the tidy station prices
+    _write_excel,  # For writing Excel workbooks
+)
+from dgeg_fuel.incremental import (
+    _UPDATABLE,  # For the updatable datasets
+    _key_as_text,  # For key columns in comparable form
+    _key_columns,  # For the columns that identify a row
+    _read_existing,  # For loading a prior extract
+    _select_new,  # For picking new or revised rows
+    _sort_order,  # For the sort order of a rewritten CSV
+)
+from dgeg_fuel.models import Station  # For the station record
 from dgeg_fuel.parsing import (
-    _PMD_COLUMNS,
-    _PMD_PRICES,
-    _STATION_COLUMNS,
-    _as_list,
-    _is_error,
-    _normalise,
-    _parse_price,
-    _price_column,
-    _prices_frame,
-    _to_date,
+    _PMD_COLUMNS,  # For the PMD column names
+    _PMD_PRICES,  # For the PMD price columns
+    _STATION_COLUMNS,  # For the station column names
+    _as_list,  # For turning filter values into lists
+    _is_error,  # For spotting an error envelope
+    _normalise,  # For folding names before matching
+    _parse_price,  # For parsing price text
+    _price_column,  # For parsing price columns
+    _prices_frame,  # For a station's price board
+    _to_date,  # For parsing date bounds
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import (
+        Callable,  # For the dataset reader tables
+        Mapping,  # For the request parameters
+    )
 
     # polars is an optional extra; only its type is needed at check time.
-    import polars as pl
-    import requests
-    from wrapkit.http import Throttle
+    import polars as pl  # For the polars return types
+    import requests  # For the type of the session argument
+    from wrapkit.http import Throttle  # For the type of the client's throttle
 
 # Every endpoint lives under this prefix.
 _BASE_URL = "https://precoscombustiveis.dgeg.gov.pt/api/PrecoComb/"
@@ -140,7 +157,7 @@ _log = package_logger("dgeg_fuel")
 
 def _loggable(params: Mapping[str, str]) -> str:
     """
-    Render request parameters for a log line, leaving out empty filters.
+    This function renders request parameters for a log line, leaving out empty filters.
 
     The client sends every filter, blank when unused (``idMarca=``); dropping
     those keeps the line short. The API takes no key, so nothing is secret.
@@ -156,7 +173,7 @@ def _loggable(params: Mapping[str, str]) -> str:
 
 class DGEGFuel(BaseClient):
     """
-    Client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
+    This class is the client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
 
     The API needs no key. All requests go through :meth:`_request`, which
     throttles, retries rate-limit and server errors, and unwraps the API's
@@ -210,7 +227,7 @@ class DGEGFuel(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Initialise the client; performs no network access.
+        This method initialises the client; it performs no network access.
 
         Args:
             timeout (float): Per-request timeout in seconds.
@@ -244,7 +261,7 @@ class DGEGFuel(BaseClient):
     @override
     def _user_agent(self) -> str:
         """
-        Return the User-Agent: the package, its version and its home page.
+        This method returns the User-Agent: the package, its version and its home page.
 
         Returns:
             str: For example ``dgeg-fuel-api/0.1.0
@@ -255,7 +272,7 @@ class DGEGFuel(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Return what ``repr`` shows: the timeout and the retry settings.
+        This method returns what ``repr`` shows: the timeout and the retry settings.
 
         Returns:
             dict[str, object]: ``timeout``, ``max_retries`` and ``backoff``.
@@ -269,7 +286,7 @@ class DGEGFuel(BaseClient):
     @override
     def _retry_policy(self) -> RetryPolicy:
         """
-        Return the retry rules from ``max_retries`` and ``backoff``.
+        This method returns the retry rules from ``max_retries`` and ``backoff``.
 
         Asked again for every request (``live_retry_policy``), so a change
         to either attribute applies to the next request.
@@ -289,7 +306,7 @@ class DGEGFuel(BaseClient):
     @override
     def _throttle_for(self, path_or_url: str) -> Throttle:
         """
-        Return the throttle every request waits on: :attr:`throttle`.
+        This method returns the throttle every request waits on: :attr:`throttle`.
 
         Args:
             path_or_url (str): The endpoint (one throttle serves them all).
@@ -309,7 +326,7 @@ class DGEGFuel(BaseClient):
         body: object = None,
     ) -> None:
         """
-        Log a request at DEBUG, without its empty filters.
+        This method logs a request at DEBUG, without its empty filters.
 
         Args:
             method (str): The HTTP method.
@@ -323,7 +340,7 @@ class DGEGFuel(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Raise :class:`DGEGError` for an error status.
+        This method raises :class:`DGEGError` for an error status.
 
         The message carries the API's ``Message`` (or the reason phrase), and
         the ``Retry-After`` of an answer whose wait was too long to retry.
@@ -354,7 +371,7 @@ class DGEGFuel(BaseClient):
     # ------------------------------------------------------------------ #
     def _get(self, endpoint: str, params: Mapping[str, str]) -> requests.Response:
         """
-        Send one GET through the throttle, retrying 429, 5xx and dropped links.
+        This method sends one GET through the throttle, retrying 429, 5xx and dropped links.
 
         Each attempt waits on the shared throttle first. Waits double from
         ``backoff``; a numeric ``Retry-After`` on a 429 or 503 is honoured in
@@ -384,7 +401,7 @@ class DGEGFuel(BaseClient):
         self, endpoint: str, params: Mapping[str, object] | None = None
     ) -> Any:  # ruff: ignore[any-type] - the payload shape depends on the endpoint
         """
-        GET an endpoint and unwrap the API's envelope.
+        This method GETs an endpoint and unwraps the API's envelope.
 
         This is the single choke point for HTTP. It throttles and retries
         (every call goes to the API; nothing is stored on disk), and checks
@@ -423,7 +440,7 @@ class DGEGFuel(BaseClient):
         self, endpoint: str, query: Mapping[str, str]
     ) -> dict[str, Any]:
         """
-        Fetch one answer from the network and check it is a JSON envelope.
+        This method fetches one answer from the network and checks it is a JSON envelope.
 
         Args:
             endpoint (str): The endpoint name.
@@ -461,7 +478,7 @@ class DGEGFuel(BaseClient):
         self, endpoint: str, params: Mapping[str, object] | None = None
     ) -> list[dict[str, Any]]:
         """
-        Read a catalogue endpoint once per process and memoise it.
+        This method reads a catalogue endpoint once per process and memoises it.
 
         Args:
             endpoint (str): A ``Get...`` catalogue endpoint.
@@ -478,7 +495,7 @@ class DGEGFuel(BaseClient):
     @staticmethod
     def _id_name_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
         """
-        Build a two-column ``id``/``name`` frame from ``Id``/``Descritivo`` rows.
+        This method builds a two-column ``id``/``name`` frame from ``Id``/``Descritivo`` rows.
 
         Args:
             rows (list[dict[str, Any]]): Catalogue rows.
@@ -496,7 +513,7 @@ class DGEGFuel(BaseClient):
 
     def fuel_types(self) -> pd.DataFrame:
         """
-        List the fuel types the portal reports prices for.
+        This method lists the fuel types the portal reports prices for.
 
         Ids are what the ``fuels`` filters take (e.g. 3201 is "Gasolina simples
         95" and 2101 is "Gasóleo simples"); names work too.
@@ -522,7 +539,7 @@ class DGEGFuel(BaseClient):
 
     def brands(self) -> pd.DataFrame:
         """
-        List the station brands.
+        This method lists the station brands.
 
         Returns:
             pd.DataFrame: Columns ``id`` and ``name``, sorted by id.
@@ -531,7 +548,7 @@ class DGEGFuel(BaseClient):
 
     def station_types(self) -> pd.DataFrame:
         """
-        List the station types (1 motorway, 2 hypermarket area, 3 other).
+        This method lists the station types (1 motorway, 2 hypermarket area, 3 other).
 
         Returns:
             pd.DataFrame: Columns ``id`` and ``name``, sorted by id.
@@ -540,7 +557,7 @@ class DGEGFuel(BaseClient):
 
     def districts(self) -> pd.DataFrame:
         """
-        List the 18 districts of mainland Portugal.
+        This method lists the 18 districts of mainland Portugal.
 
         Returns:
             pd.DataFrame: Columns ``id`` and ``name``, sorted by id.
@@ -549,7 +566,7 @@ class DGEGFuel(BaseClient):
 
     def municipalities(self, district: int | str | None = None) -> pd.DataFrame:
         """
-        List municipalities, nationally or within one district.
+        This method lists municipalities, nationally or within one district.
 
         Args:
             district (int | str | None): A district id or name, or ``None`` for
@@ -579,7 +596,7 @@ class DGEGFuel(BaseClient):
     # ------------------------------------------------------------------ #
     def _lookup(self, kind: str) -> pd.DataFrame:
         """
-        Return the ``id``/``name`` catalogue used to resolve names of a kind.
+        This method returns the ``id``/``name`` catalogue used to resolve names of a kind.
 
         Args:
             kind (str): ``"fuel"``, ``"brand"``, ``"station type"``,
@@ -601,7 +618,7 @@ class DGEGFuel(BaseClient):
         self, values: object, kind: str, catalogue: pd.DataFrame | None = None
     ) -> list[int]:
         """
-        Resolve ids and/or names to catalogue ids.
+        This method resolves ids and/or names to catalogue ids.
 
         Integers and digit strings pass through as ids without a lookup. Names
         are matched case- and accent-insensitively against the catalogue of
@@ -642,7 +659,7 @@ class DGEGFuel(BaseClient):
 
     def _resolve_one(self, value: object, kind: str) -> int | None:
         """
-        Resolve a filter that takes a single id (brand, station type, district).
+        This method resolves a filter that takes a single id (brand, station type, district).
 
         Args:
             value (object): An id or a name, or ``None`` for no filter.
@@ -703,7 +720,7 @@ class DGEGFuel(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Search stations and their current prices, one row per station and fuel.
+        This method searches stations and their current prices, one row per station and fuel.
 
         Wraps ``PesquisarPostos`` and pages through every match (the API reports
         the total in each row's ``Quantidade``). Prices are parsed from text such
@@ -771,7 +788,7 @@ class DGEGFuel(BaseClient):
 
     def _tidy_stations(self, rows: list[dict[str, Any]]) -> pd.DataFrame:
         """
-        Turn raw ``PesquisarPostos`` rows into the tidy station frame.
+        This method turns raw ``PesquisarPostos`` rows into the tidy station frame.
 
         Args:
             rows (list[dict[str, Any]]): Raw rows from every page.
@@ -802,7 +819,7 @@ class DGEGFuel(BaseClient):
 
     def station(self, station_id: int) -> Station:
         """
-        Read one station's details and price board (``GetDadosPosto``).
+        This method reads one station's details and price board (``GetDadosPosto``).
 
         Args:
             station_id (int): The station id, as in :meth:`stations`.
@@ -890,7 +907,7 @@ class DGEGFuel(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Return one station's current price board as a DataFrame.
+        This method returns one station's current price board as a DataFrame.
 
         Args:
             station_id (int): The station id, as in :meth:`stations`.
@@ -940,7 +957,7 @@ class DGEGFuel(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Download the daily national average prices (``PMD``).
+        This method downloads the daily national average prices (``PMD``).
 
         DGEG publishes, for each day and fuel, the mean price across reporting
         stations, the mean before discounts, the standard deviation, the
@@ -1013,7 +1030,7 @@ class DGEGFuel(BaseClient):
     @staticmethod
     def _tidy_averages(rows: list[dict[str, Any]]) -> pd.DataFrame:
         """
-        Turn raw ``PMD`` rows into the tidy daily-average frame.
+        This method turns raw ``PMD`` rows into the tidy daily-average frame.
 
         Args:
             rows (list[dict[str, Any]]): Raw rows from every page.
@@ -1038,7 +1055,7 @@ class DGEGFuel(BaseClient):
     # ------------------------------------------------------------------ #
     def _frame(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
         """
-        Fetch a named dataset by calling the method of the same name.
+        This method fetches a named dataset by calling the method of the same name.
 
         Args:
             dataset (str): One of ``stations``, ``daily_averages``,
@@ -1075,7 +1092,7 @@ class DGEGFuel(BaseClient):
         self, path: str | Path, dataset: str = "stations", **kwargs: Any
     ) -> Path:
         """
-        Fetch a dataset and write it to a CSV file in one step.
+        This method fetches a dataset and writes it to a CSV file in one step.
 
         Args:
             path (str | Path): Destination path.
@@ -1096,7 +1113,7 @@ class DGEGFuel(BaseClient):
         self, path: str | Path, dataset: str = "stations", **kwargs: Any
     ) -> Path:
         """
-        Fetch a dataset and write it to an Excel (.xlsx) workbook in one step.
+        This method fetches a dataset and writes it to an Excel (.xlsx) workbook in one step.
 
         Args:
             path (str | Path): Destination ``.xlsx`` path.
@@ -1116,7 +1133,7 @@ class DGEGFuel(BaseClient):
         self, path: str | Path, dataset: str = "stations", **kwargs: Any
     ) -> Path:
         """
-        Fetch a dataset and write it to a Parquet file in one step.
+        This method fetches a dataset and writes it to a Parquet file in one step.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -1136,7 +1153,7 @@ class DGEGFuel(BaseClient):
         self, path: str | Path, dataset: str = "stations", **kwargs: Any
     ) -> Path:
         """
-        Fetch a dataset and write it as JSON records (ISO dates) in one step.
+        This method fetches a dataset and writes it as JSON records (ISO dates) in one step.
 
         Args:
             path (str | Path): Destination ``.json`` path.
@@ -1157,7 +1174,7 @@ class DGEGFuel(BaseClient):
     # ------------------------------------------------------------------ #
     def _fresh(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
         """
-        Fetch a dataset that :meth:`update_csv` can key, or refuse.
+        This method fetches a dataset that :meth:`update_csv` can key, or refuses.
 
         Args:
             dataset (str): ``daily_averages``, ``stations`` or
@@ -1187,7 +1204,7 @@ class DGEGFuel(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the rows missing from an already-extracted set.
+        This method fetches only the rows missing from an already-extracted set.
 
         The file-free building block behind :meth:`update_csv`. Given what you
         already hold (a DataFrame or a CSV path), it fetches the dataset and
@@ -1223,7 +1240,7 @@ class DGEGFuel(BaseClient):
 
     def update_csv(self, path: str | Path, dataset: str, **kwargs: Any) -> pd.DataFrame:
         """
-        Incrementally update a CSV with new and revised rows.
+        This method incrementally updates a CSV with new and revised rows.
 
         The first run (file missing) writes the full extract. Later runs read
         the file, fetch the dataset, upsert on the row key, overwrite revised

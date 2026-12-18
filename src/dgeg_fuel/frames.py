@@ -1,28 +1,33 @@
 """
-Tidy output, polars conversion and the Excel writer; no HTTP.
+This module handles tidy output, polars conversion and the Excel writer; no HTTP.
 
 ``tidy=True`` reshapes station prices and daily averages into the long shape
 shared with the author's other API wrappers (through :func:`wrapkit.frames.tidy_frame`),
 and ``as_polars=True`` converts a result to polars.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING, Any, Literal, overload  # Typing helpers.
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose series types
+    Literal,  # For the ``as_polars`` overloads
+    overload,  # For the pandas or polars return types
+)
 
-import pandas as pd  # The core tabular data type used throughout the package.
+import pandas as pd  # For the frames this module reshapes
 
 # Shared plumbing of the author's API wrappers: the tidy shape, polars conversion.
-from wrapkit.frames import as_polars as _to_polars  # the name is a keyword here
-from wrapkit.frames import tidy_frame
+from wrapkit.frames import as_polars as _to_polars  # For polars frames; name is a kwarg
+from wrapkit.frames import tidy_frame  # For the tidy shape shared by the wrappers
 
-from dgeg_fuel.parsing import _PMD_PRICES
+from dgeg_fuel.parsing import _PMD_PRICES  # For the PMD price columns
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the type of the workbook path
 
     # polars is an optional extra; only its type is needed at check time.
-    import polars as pl
+    import polars as pl  # For the polars return types
 
 # Measures of the daily averages, in output order, for the tidy ``variable``.
 _PMD_MEASURES = ["num_stations", *_PMD_PRICES]
@@ -30,7 +35,7 @@ _PMD_MEASURES = ["num_stations", *_PMD_PRICES]
 
 def _tidy_unit(unit: pd.Series[Any]) -> pd.Series[Any]:
     """
-    Turn a per-unit label (``litro``, ``kg``) into a price unit (``EUR/litro``).
+    This function turns a per-unit label (``litro``, ``kg``) into a price unit (``EUR/litro``).
 
     Args:
         unit (pd.Series[Any]): The unit each price is quoted per.
@@ -45,7 +50,7 @@ def _tidy_unit(unit: pd.Series[Any]) -> pd.Series[Any]:
 
 def _tidy_prices(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Convert a station-price frame to the tidy shape shared by the wrappers.
+    This function converts a station-price frame to the tidy shape shared by the wrappers.
 
     The shape is ``date`` (the price's ``updated_at``, local Portuguese time
     as the API gives it, tz-naive), ``station_id`` and ``fuel`` (strings),
@@ -74,7 +79,7 @@ def _tidy_prices(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _tidy_daily(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Convert the daily-average frame to the tidy shape shared by the wrappers.
+    This function converts the daily-average frame to the tidy shape shared by the wrappers.
 
     One call returns several measures per day and fuel, so they are melted
     into a ``variable`` column: ``date``, ``fuel``, ``variable``, ``value``
@@ -110,7 +115,7 @@ def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFr
 
 def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFrame:
     """
-    Return ``frame``, converted to polars when asked.
+    This function returns ``frame``, converted to polars when asked.
 
     Args:
         frame (pd.DataFrame): The result.
@@ -125,7 +130,7 @@ def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFr
 
 def _write_excel(frame: pd.DataFrame, path: Path) -> None:
     """
-    Write ``frame`` to an ``.xlsx`` workbook, keeping formula-like text as text.
+    This function writes ``frame`` to an ``.xlsx`` workbook, keeping formula-like text as text.
 
     The data comes from a third party, and openpyxl stores any string that
     starts with ``=`` as a formula, as does xlsxwriter, which pandas would pick

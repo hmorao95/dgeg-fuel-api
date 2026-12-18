@@ -1,5 +1,5 @@
 """
-Helpers for incremental updates of a stored extract; no HTTP.
+This module holds helpers for incremental updates of a stored extract; no HTTP.
 
 :meth:`dgeg_fuel.DGEGFuel.update_csv` and
 :meth:`dgeg_fuel.DGEGFuel.new_observations` use them to find the key columns
@@ -7,14 +7,14 @@ of a dataset, read a stored CSV back with the right dtypes and pick the new
 and revised rows.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path  # Cross-platform filesystem paths for the outputs.
-from typing import Any  # Typing helpers.
+from pathlib import Path  # For the type of a stored extract's path
+from typing import Any  # For loose series types
 
-import pandas as pd  # The core tabular data type used throughout the package.
+import pandas as pd  # For the frames compared and merged
 
-from dgeg_fuel.frames import _PMD_MEASURES
+from dgeg_fuel.frames import _PMD_MEASURES  # For the daily-average measures
 
 # Datasets with a time key, which update_csv / new_observations can upsert.
 _UPDATABLE = ("daily_averages", "stations", "station_prices")
@@ -42,7 +42,7 @@ _TIME_COLUMNS = ("date", "updated_at")
 
 def _key_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return the columns that identify a row of an updatable dataset.
+    This function returns the columns that identify a row of an updatable dataset.
 
     Everything that is not a value or unit column nor a station attribute:
     ``date, fuel`` (daily averages), ``station_id, fuel, updated_at`` (station
@@ -63,7 +63,7 @@ def _key_columns(frame: pd.DataFrame) -> list[str]:
 
 def _sort_order(key: list[str]) -> list[str]:
     """
-    Order key columns for sorting: dimensions first, time last.
+    This function orders key columns for sorting: dimensions first, time last.
 
     Args:
         key (list[str]): The key columns.
@@ -78,7 +78,7 @@ def _sort_order(key: list[str]) -> list[str]:
 
 def _key_as_text(frame: pd.DataFrame, key: list[str]) -> pd.DataFrame:
     """
-    Copy ``frame`` with its key in a comparable form.
+    This function copies ``frame`` with its key in a comparable form.
 
     Time keys become ``datetime64[ns]``; the others become text, so an id read
     back from a CSV as an integer still matches the fresh value.
@@ -103,7 +103,7 @@ def _read_existing(
     existing: pd.DataFrame | str | Path, fresh: pd.DataFrame, key: list[str]
 ) -> pd.DataFrame:
     """
-    Load a prior extract (frame or CSV path) in a form comparable to ``fresh``.
+    This function loads a prior extract (frame or CSV path) in a form comparable to ``fresh``.
 
     Key columns are read as text and normalised by :func:`_key_as_text`; the
     other columns get the dtypes of ``fresh`` (numbers, datetimes, strings),
@@ -153,7 +153,7 @@ def _read_existing(
 
 def _same(a: pd.Series[Any], b: pd.Series[Any]) -> pd.Series[bool]:
     """
-    Compare two aligned columns; two missing values count as equal.
+    This function compares two aligned columns; two missing values count as equal.
 
     Args:
         a (pd.Series[Any]): Fresh values.
@@ -180,7 +180,7 @@ def _select_new(
     include_revisions: bool = True,
 ) -> pd.DataFrame:
     """
-    Return the rows of ``fresh`` that are new (or revised) versus ``existing``.
+    This function returns the rows of ``fresh`` that are new (or revised) versus ``existing``.
 
     Args:
         fresh (pd.DataFrame): The fresh pull.

@@ -1,20 +1,20 @@
 """
-Typed records returned by :class:`dgeg_fuel.DGEGFuel`.
+This module holds the typed records returned by :class:`dgeg_fuel.DGEGFuel`.
 
 :class:`Station` holds one station's details and price board, as read by
 :meth:`dgeg_fuel.DGEGFuel.station`.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from dataclasses import dataclass, field  # The Station record.
-from typing import Any  # Typing helpers.
+from dataclasses import dataclass, field  # For the Station record
+from typing import Any  # For loose price and hours types
 
 
 @dataclass(frozen=True)
 class Station:
     """
-    One fuel station's details, as reported by ``GetDadosPosto``.
+    This class holds one fuel station's details, as reported by ``GetDadosPosto``.
 
     Attributes:
         id (int): The station id (as in :meth:`DGEGFuel.stations`).

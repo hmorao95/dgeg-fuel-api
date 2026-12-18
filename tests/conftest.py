@@ -1,25 +1,25 @@
-"""Shared pytest fixtures: the CLI facade over the fake API, and logger cleanup."""
+"""This module holds shared pytest fixtures: the CLI facade over the fake API, and logger cleanup."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-from typing import TYPE_CHECKING
+import logging  # For the package logger the fixture resets
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pytest
+import pytest  # For the fixture decorators
 
-from dgeg_fuel import cli as dgeg_cli
+from dgeg_fuel import cli as dgeg_cli  # For the CLI facade the fixture builds
 from fakes import (
-    make_client,
+    make_client,  # For a client on the fake session
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Iterator  # For the type of the generator fixture
+    from pathlib import Path  # For the type of the temporary path
 
 
 @pytest.fixture
 def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dgeg_cli._Cli:
-    """A CLI facade over the fake API, run from a temporary directory."""
+    """This function provides a CLI facade over the fake API, run from a temporary directory."""
     monkeypatch.chdir(tmp_path)
     facade = dgeg_cli._Cli()
     facade._dgeg = make_client()[0]
@@ -28,7 +28,7 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dgeg_cli._Cli:
 
 @pytest.fixture(autouse=True)
 def _reset_package_logger() -> Iterator[None]:
-    """Undo any CLI logging setup a test made, so tests stay independent."""
+    """This function undoes any CLI logging setup a test made, so tests stay independent."""
     yield
     log = logging.getLogger("dgeg_fuel")
     for handler in list(log.handlers):

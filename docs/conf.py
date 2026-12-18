@@ -1,8 +1,8 @@
-"""Sphinx configuration for the dgeg-fuel-api documentation site."""
+"""This module is the Sphinx configuration for the dgeg-fuel-api documentation site."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from importlib import metadata
+from importlib import metadata  # For the release number of the installed package
 
 project = "dgeg-fuel-api"
 author = "Hugo Morão"

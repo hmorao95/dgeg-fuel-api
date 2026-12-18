@@ -1,5 +1,5 @@
 """
-Synthetic DGEG answers and a fake ``requests.Session`` for the tests.
+This module holds synthetic DGEG answers and a fake ``requests.Session`` for the tests.
 
 :class:`FakeSession` stands in for ``requests.Session`` and answers each
 endpoint with synthetic payloads shaped like the DGEG API's answers (made-up
@@ -7,25 +7,29 @@ stations, brands and prices; see ``NOTICE.md``). :func:`make_client` builds a
 :class:`~dgeg_fuel.DGEGFuel` wired to it, without the throttle.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-from typing import TYPE_CHECKING, Any, cast
+import json  # For the JSON text of a fake body
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose JSON types
+    cast,  # For typing the fake session as a real one
+)
 
-import pandas as pd
-from openpyxl import load_workbook
-from wrapkit.http import Throttle
+import pandas as pd  # For checking string dtypes
+from openpyxl import load_workbook  # For opening the written workbook
+from wrapkit.http import Throttle  # For a client without a throttle
 
 from dgeg_fuel import (
-    DGEGFuel,
+    DGEGFuel,  # For the client the fakes build
 )
-from dgeg_fuel import client as dgeg_client
+from dgeg_fuel import client as dgeg_client  # For the client module's base URL
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable  # For the type of the route handlers
+    from pathlib import Path  # For the type of the workbook path
 
-    import requests
+    import requests  # For the type of the session in casts
 
 
 # --------------------------------------------------------------------------- #
@@ -39,7 +43,7 @@ if TYPE_CHECKING:
 
 
 def ok(result: object) -> dict[str, Any]:
-    """Wrap a payload in the API's success envelope."""
+    """This function wraps a payload in the API's success envelope."""
     return {"status": True, "mensagem": "sucesso", "resultado": result, "token": None}
 
 
@@ -228,7 +232,7 @@ UNKNOWN_STATION = dict.fromkeys(STATION_DETAIL, None) | {"Observacoes": "-"}
 
 
 def pmd_row(day: str, fuel: str, mean: str) -> dict[str, Any]:
-    """Return one PMD row shaped like the API's."""
+    """This function returns one PMD row shaped like the API's."""
     return {
         "Data": day,
         "TipoCombustivel": fuel,
@@ -263,7 +267,7 @@ PMD_PAGES = {
 
 
 class FakeResponse:
-    """The parts of ``requests.Response`` the client reads."""
+    """This class mimics the parts of ``requests.Response`` the client reads."""
 
     def __init__(
         self,
@@ -272,19 +276,19 @@ class FakeResponse:
         content_type: str = "application/json; charset=utf-8",
         headers: dict[str, str] | None = None,
     ) -> None:
-        """Store the status, the body (JSON-able or raw text), its type and headers."""
+        """This method stores the status, the body (JSON-able or raw text), its type and headers."""
         self.status_code = status_code
         self.text = body if isinstance(body, str) else json.dumps(body)
         self.headers = {"Content-Type": content_type, **(headers or {})}
         self.reason = "Bad Request" if status_code >= 400 else "OK"
 
     def json(self) -> Any:  # ruff: ignore[any-type] - mirrors requests.Response.json
-        """Decode the body, raising ``ValueError`` like requests does."""
+        """This method decodes the body, raising ``ValueError`` like requests does."""
         return json.loads(self.text)
 
 
 def default_routes() -> dict[str, Callable[[dict[str, str]], FakeResponse]]:
-    """Answer every endpoint the way the real API did."""
+    """This function answers every endpoint the way the real API did."""
 
     def stations(params: dict[str, str]) -> FakeResponse:
         # Two rows per page; filter on fuel ids like the API does.
@@ -338,18 +342,18 @@ def default_routes() -> dict[str, Callable[[dict[str, str]], FakeResponse]]:
 
 
 class FakeSession:
-    """Serve canned responses by endpoint and record every request."""
+    """This class serves canned responses by endpoint and records every request."""
 
     def __init__(
         self, routes: dict[str, Callable[[dict[str, str]], FakeResponse]] | None = None
     ) -> None:
-        """Keep the routing table: endpoint name -> handler of the query."""
+        """This method keeps the routing table: endpoint name -> handler of the query."""
         self.routes = routes or default_routes()
         self.calls: list[tuple[str, dict[str, str]]] = []
         self.headers: dict[str, str] = {}
 
     def get(self, url: str, params: dict[str, str], **_kwargs: Any) -> FakeResponse:
-        """Dispatch on the endpoint name; unknown paths get the HTML redirect."""
+        """This method dispatches on the endpoint name; unknown paths get the HTML redirect."""
         endpoint = url.removeprefix(dgeg_client._BASE_URL)
         self.calls.append((endpoint, params))
         handler = self.routes.get(endpoint)
@@ -361,7 +365,7 @@ class FakeSession:
 def make_client(
     routes: dict[str, Callable[[dict[str, str]], FakeResponse]] | None = None,
 ) -> tuple[DGEGFuel, FakeSession]:
-    """Build a client wired to a fake session (no throttle)."""
+    """This function builds a client wired to a fake session (no throttle)."""
     session = FakeSession(routes)
     client = DGEGFuel(
         backoff=0.0,
@@ -373,17 +377,17 @@ def make_client(
 
 
 def endpoints(session: FakeSession) -> list[str]:
-    """Return the endpoints a fake session was asked for, in order."""
+    """This function returns the endpoints a fake session was asked for, in order."""
     return [endpoint for endpoint, _ in session.calls]
 
 
 def string_dtyped(frame: pd.DataFrame, columns: list[str]) -> bool:
-    """Return whether every named column has the pandas string dtype."""
+    """This function returns whether every named column has the pandas string dtype."""
     return all(isinstance(frame[c].dtype, pd.StringDtype) for c in columns)
 
 
 def pmd_routes(pages: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    """Routes whose PMD endpoint serves ``pages``."""
+    """This function returns routes whose PMD endpoint serves ``pages``."""
     routes = default_routes()
     routes["PMD"] = lambda p: FakeResponse(
         200, ok(pages[p["pagina"]]) if p["pagina"] in pages else NONE_FOUND
@@ -396,12 +400,12 @@ FORMULA = '=HYPERLINK("http://x","y")'
 
 
 def formula_frame(**_kwargs: Any) -> pd.DataFrame:
-    """Stand in for a dataset: formula-like text in a value and a header."""
+    """This function stands in for a dataset: formula-like text in a value and a header."""
     return pd.DataFrame({"=1+1": [FORMULA], "value": [1.5]})
 
 
 def assert_formulas_are_text(path: Path) -> None:
-    """Check the workbook stores the formula-like text as text, not formulas."""
+    """This function checks the workbook stores the formula-like text as text, not formulas."""
     sheet = load_workbook(path)["Sheet1"]
     header, cell = sheet["A1"], sheet["A2"]
     assert (header.value, header.data_type) == ("=1+1", "s")
