@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, cast
 import pandas as pd
 import pytest
 import requests
+import wrapkit.testing as wrapkit_testing
+from wrapkit.http import Throttle
 
 from dgeg_fuel import (
     RATE_LIMIT,
@@ -289,6 +291,104 @@ def test_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     client, _ = make_client(routes={"X": flaky})
     assert client._request("X") == []
     assert len(calls) == 2
+
+
+def _wrapkit_client(
+    *answers: requests.Response | BaseException,
+) -> tuple[DGEGFuel, wrapkit_testing.FakeSession]:
+    """Build a client on wrapkit's recording session, without the throttle."""
+    session = wrapkit_testing.FakeSession(*answers)
+    client = DGEGFuel(backoff=0.0, session=session)
+    client.throttle = Throttle()
+    return client, session
+
+
+def test_requests_do_not_follow_redirects() -> None:
+    """Every GET is sent with ``allow_redirects=False`` and the timeout."""
+    client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok(DISTRICTS)))
+    assert client._request("GetDistritos") == DISTRICTS
+    method, url, kwargs = session.calls[0]
+    assert (method, url) == ("GET", f"{dgeg_client._BASE_URL}GetDistritos")
+    assert kwargs["allow_redirects"] is False
+    assert kwargs["timeout"] == pytest.approx(30.0)
+
+
+def test_a_callers_session_keeps_its_user_agent() -> None:
+    """A caller's session with its own User-Agent is left alone."""
+    client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok([])))
+    session.headers["User-Agent"] = "caller-agent/1.0"
+    client._request("GetDistritos")
+    sent = session.calls[0][2].get("headers") or {}
+    assert "User-Agent" not in sent
+    assert session.headers["User-Agent"] == "caller-agent/1.0"
+    assert session.headers["Accept"] == "*/*"
+
+
+def test_a_callers_session_with_the_default_agent_names_the_client() -> None:
+    """A session still on requests' own User-Agent sends the client's instead."""
+    client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok([])))
+    client._request("GetDistritos")
+    assert session.calls[0][2]["headers"] == {"User-Agent": client.user_agent}
+    assert client.user_agent.startswith("dgeg-fuel-api/")
+
+
+def test_client_built_session_is_closed_and_a_callers_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``close`` (or ``with``) closes only a session the client created."""
+    closed: list[bool] = []
+    with DGEGFuel() as own:
+        monkeypatch.setattr(own.session, "close", lambda: closed.append(True))
+    assert closed == [True]
+    session = wrapkit_testing.FakeSession()
+    DGEGFuel(session=session).close()
+    assert not session.closed
+
+
+def test_request_line_leaves_out_empty_filters(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The DEBUG request line names the endpoint and the filters that are set."""
+    client, _ = make_client()
+    with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
+        client._request("GetMunicipios", {"idDistrito": 11, "idMarca": None})
+    assert "GET GetMunicipios idDistrito=11" in [r.getMessage() for r in caplog.records]
+
+
+def test_retry_is_logged_at_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A retried request is one WARNING line naming the endpoint."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    answers = [FakeResponse(503, "busy", "text/plain"), FakeResponse(200, ok([]))]
+    client, _ = make_client(routes={"X": lambda _p: answers.pop(0)})
+    client.backoff = 2.0
+    with caplog.at_level(logging.WARNING, logger="dgeg_fuel"):
+        client._request("X")
+    assert [r.getMessage() for r in caplog.records] == [
+        "Retrying GET X in 2.0s (attempt 2/4): HTTP 503"
+    ]
+
+
+def test_max_retries_can_change_after_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``max_retries`` is read on every request, like ``backoff``."""
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    client, session = make_client(
+        routes={"X": lambda _p: FakeResponse(500, "boom", "text/plain")}
+    )
+    client.max_retries = 1
+    with pytest.raises(DGEGError, match="HTTP 500"):
+        client._request("X")
+    assert len(session.calls) == 2
+
+
+def test_repr_shows_the_settings() -> None:
+    """``repr`` shows the timeout and the retry settings."""
+    assert repr(DGEGFuel(timeout=10.0, max_retries=2, backoff=0.5)) == (
+        "DGEGFuel(timeout=10.0, max_retries=2, backoff=0.5)"
+    )
 
 
 # --------------------------------------------------------------------------- #

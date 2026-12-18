@@ -41,12 +41,23 @@ Layout:
   (https://hmorao95.github.io/dgeg-fuel-api/). Keep the usage page in step with the README.
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI (`>=0.7,<0.8`) in `pyproject.toml`: the package logger, CLI
+required from PyPI (`>=0.8,<0.9`) in `pyproject.toml`: the package logger, CLI
 logging, the `main()` runner, `outputs/` routing, the tidy shape and polars
 conversion. Fix shared bugs there, release a version, then raise the
-requirement here. The HTTP layer uses wrapkit's `RateLimit`, `Throttle` and `get_with_retries` (`RATE_LIMIT` in
-`client.py`, one request per second, shared by every client under the host key);
-`_request` keeps the envelope checks. There is no response cache.
+requirement here. `DGEGFuel` subclasses `wrapkit.client.BaseClient`, which
+owns the session (`close`, `with`), the User-Agent, the timeout, the throttle
+(`RATE_LIMIT` in `client.py`, one request per second, shared by every client
+under `throttle_key`) and the retries. The client keeps its own behaviour
+through BaseClient's hooks: `_retry_policy` builds the policy from the
+`max_retries` and `backoff` attributes, and `_get` passes it to `_send` on
+every request so a change to either applies at once; `_send(allow_redirects=False)`
+keeps the portal's 301 to its home page from being followed; `_user_agent`
+keeps the plain `dgeg-fuel-api/<version> (+<url>)` string, which `__init__`
+sets (with `Accept: application/json`) on a session it creates;
+`_throttle_for` waits on the public, replaceable `throttle` attribute;
+`_announce` logs the request without its empty filters; `_check` raises
+`DGEGError` for an HTTP error. `_request` keeps the envelope checks. There is
+no response cache (no `cache_dir` is passed to BaseClient).
 The writers (JSON keeps non-ASCII text, Excel keeps the default
 sheet name) and the incremental helpers (dtype restoration and the
 station-price key) stay here, because their behaviour differs from wrapkit's.
@@ -118,8 +129,8 @@ versions in `uv.lock` if it moved them past those.
   `EM`). User-facing messages are fine. API problems raise `DGEGError`; bad
   user input (unknown names, malformed dates) raises `ValueError`.
 - **HTTP**: every request goes through the single `DGEGFuel._request` choke
-  point, which handles throttling (`RATE_LIMIT`, never exceeded),
-  429/5xx retries and the API's
+  point, which sends it with BaseClient's `_send` (throttling at `RATE_LIMIT`,
+  never exceeded, and 429/5xx retries) and checks the API's
   `{"status", "mensagem", "resultado"}` envelope ("Nenhum ..." means an empty
   result). Tests stub `session.get`; never hit the network in tests.
 - **No caching**: the client never stores API answers on disk; do not add a

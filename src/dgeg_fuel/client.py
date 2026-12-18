@@ -52,13 +52,14 @@ import datetime as dt  # Default date ranges and date parsing.
 import importlib.metadata  # The package version, for the User-Agent.
 import json  # Builds the in-memory catalogue memo key.
 from pathlib import Path  # Cross-platform filesystem paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload  # Typing helpers.
+from typing import TYPE_CHECKING, Any, Literal, overload, override  # Typing helpers.
 
 import pandas as pd  # The core tabular data type used throughout the package.
-import requests  # HTTP client for the DGEG API.
 
-# Shared plumbing of the author's API wrappers: throttling, retries, logging.
-from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries
+# Shared plumbing of the author's API wrappers: the client base class (session,
+# throttle, retries), rate limits and logging.
+from wrapkit.client import BaseClient
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.log import package_logger
 
 from dgeg_fuel.exceptions import DGEGError
@@ -90,6 +91,8 @@ if TYPE_CHECKING:
 
     # polars is an optional extra; only its type is needed at check time.
     import polars as pl
+    import requests
+    from wrapkit.http import Throttle
 
 # Every endpoint lives under this prefix.
 _BASE_URL = "https://precoscombustiveis.dgeg.gov.pt/api/PrecoComb/"
@@ -151,13 +154,15 @@ def _loggable(params: Mapping[str, str]) -> str:
     return "&".join(f"{k}={v}" for k, v in params.items() if v)
 
 
-class DGEGFuel:
+class DGEGFuel(BaseClient):
     """
     Client for the DGEG fuel-price API (``precoscombustiveis.dgeg.gov.pt``).
 
     The API needs no key. All requests go through :meth:`_request`, which
     throttles, retries rate-limit and server errors, and unwraps the API's
-    ``{"status", "mensagem", "resultado"}`` envelope.
+    ``{"status", "mensagem", "resultado"}`` envelope. The session, the
+    User-Agent, the timeout, the throttle and the retries come from
+    :class:`wrapkit.client.BaseClient`.
 
     Requests are spaced by :data:`RATE_LIMIT` (one per second; DGEG publishes
     no limit). Every client in the process shares that budget, and every
@@ -176,6 +181,20 @@ class DGEGFuel:
         session (requests.Session | None): Optional pre-configured session. A
             session the client creates gets a User-Agent naming this package.
     """
+
+    distribution = "dgeg-fuel-api"
+    project_url = "https://github.com/hmorao95/dgeg-fuel-api"
+    default_base_url = _BASE_URL
+    default_timeout = 30.0
+    rate_limit = RATE_LIMIT
+    throttle_key = _THROTTLE_KEY
+    logger = _log
+    error_class = DGEGError
+    # Answers are decoded with the encoding requests picks, not a forced one.
+    response_encoding = None
+    # A caller's session keeps a User-Agent of its own (requests' default one
+    # is replaced by the client's).
+    force_user_agent = False
 
     def __init__(
         self,
@@ -198,22 +217,133 @@ class DGEGFuel:
             backoff (float): Initial retry wait in seconds.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        self.timeout = timeout
+        # Read by _retry_policy on every request, so a change takes effect.
         self.max_retries = max_retries
         self.backoff = backoff
-        if session is None:
-            session = requests.Session()
-            # Set outright: a fresh session already carries python-requests/x.y.
-            session.headers["User-Agent"] = _USER_AGENT
-            session.headers["Accept"] = "application/json"
-        self.session = session
-        # One budget per host: shared by every client in this process.
-        self.throttle = Throttle(
-            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
+        super().__init__(
+            timeout=timeout, session=session, requests_per_second=requests_per_second
         )
+        if session is None:
+            # Set outright: a fresh session already carries python-requests/x.y.
+            self.session.headers["User-Agent"] = self.user_agent
+            self.session.headers["Accept"] = "application/json"
+        # One budget per host: shared by every client in this process. Public
+        # and replaceable; every request waits on whatever it holds.
+        self.throttle: Throttle = self._throttle
         # In-process, in-memory memo of catalogue answers, used for name
         # resolution (one request per catalogue per client); never on disk.
         self._memo: dict[str, list[dict[str, Any]]] = {}
+
+    # ------------------------------------------------------------------ #
+    # BaseClient hooks
+    # ------------------------------------------------------------------ #
+    @override
+    def _user_agent(self) -> str:
+        """
+        Return the User-Agent: the package, its version and its home page.
+
+        Returns:
+            str: For example ``dgeg-fuel-api/0.1.0
+            (+https://github.com/hmorao95/dgeg-fuel-api)``.
+        """
+        return _USER_AGENT
+
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """
+        Return what ``repr`` shows: the timeout and the retry settings.
+
+        Returns:
+            dict[str, object]: ``timeout``, ``max_retries`` and ``backoff``.
+        """
+        return {
+            **super()._repr_fields(),
+            "max_retries": self.max_retries,
+            "backoff": self.backoff,
+        }
+
+    @override
+    def _retry_policy(self) -> RetryPolicy:
+        """
+        Return the retry rules from ``max_retries`` and ``backoff``.
+
+        :meth:`_get` asks again for every request, so a change to either
+        attribute applies to the next request.
+
+        Returns:
+            RetryPolicy: 429 and every 5xx retried ``max_retries`` times,
+            waits doubling from ``backoff`` without jitter; a numeric
+            ``Retry-After`` on a 429 or 503 is waited out up to 120 s.
+        """
+        return RetryPolicy(
+            max_retries=self.max_retries,
+            statuses=_RETRY_STATUSES,
+            backoff=self.backoff,
+            jitter=False,
+        )
+
+    @override
+    def _throttle_for(self, path_or_url: str) -> Throttle:
+        """
+        Return the throttle every request waits on: :attr:`throttle`.
+
+        Args:
+            path_or_url (str): The endpoint (one throttle serves them all).
+
+        Returns:
+            Throttle: The client's ``throttle`` attribute.
+        """
+        del path_or_url
+        return self.throttle
+
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
+        """
+        Log a request at DEBUG, without its empty filters.
+
+        Args:
+            method (str): The HTTP method.
+            label (str): The endpoint.
+            pairs (list[tuple[str, Any]]): The query parameters.
+            body (object): The request body (none: every request is a GET).
+        """
+        del body
+        self.logger.debug("%s %s %s", method, label, _loggable(dict(pairs)))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Raise :class:`DGEGError` for an error status.
+
+        The message carries the API's ``Message`` (or the reason phrase), and
+        the ``Retry-After`` of an answer whose wait was too long to retry.
+
+        Args:
+            resp (requests.Response): The answer.
+            label (str): The endpoint.
+
+        Raises:
+            DGEGError: For a status of 400 or more.
+        """
+        if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error
+            return
+        try:
+            payload: Any = resp.json()
+        except ValueError:
+            payload = None
+        detail = payload.get("Message") if isinstance(payload, dict) else None
+        msg = f"DGEG API error on {label} (HTTP {resp.status_code}): {detail or resp.reason or 'no details'}"
+        retry_after = resp.headers.get("Retry-After")
+        if retry_after:
+            # A Retry-After too long to wait out ends up here; say so.
+            msg += f"; the server asks to retry after {retry_after}s"
+        raise DGEGError(msg)
 
     # ------------------------------------------------------------------ #
     # HTTP
@@ -233,25 +363,18 @@ class DGEGFuel:
             params (Mapping[str, str]): Query parameters.
 
         Returns:
-            requests.Response: The last response (possibly still a 429 or 5xx).
-        """
-        _log.debug("GET %s %s", endpoint, _loggable(params))
-        policy = RetryPolicy(
-            max_retries=self.max_retries,
-            statuses=_RETRY_STATUSES,
-            backoff=self.backoff,
-            jitter=False,
-        )
-        return get_with_retries(
-            self.session,
-            _BASE_URL + endpoint,
-            policy=policy,
-            throttle=self.throttle,
-            logger=_log,
-            label=endpoint,
+            requests.Response: The answer, below HTTP 400 (a 301 included).
+
+        Raises:
+            DGEGError: For an HTTP error, once the retries are used up.
+        """  # ruff: ignore[docstring-extraneous-exception] - raised by _check
+        return self._send(
+            "GET",
+            endpoint,
             params=dict(params),
-            timeout=self.timeout,
+            label=endpoint,
             allow_redirects=False,
+            retry_policy=self._retry_policy(),
         )
 
     def _request(
@@ -307,21 +430,14 @@ class DGEGFuel:
             dict[str, Any]: The decoded envelope (``status`` may still be false).
 
         Raises:
-            DGEGError: On an HTTP error, a non-JSON answer or a missing envelope.
+            DGEGError: On an HTTP error (raised by :meth:`_check`), a non-JSON
+                answer or a missing envelope.
         """
         resp = self._get(endpoint, query)
         try:
             payload: Any = resp.json()
         except ValueError:
             payload = None
-        if resp.status_code >= 400:  # ruff: ignore[magic-value-comparison] - HTTP error
-            detail = payload.get("Message") if isinstance(payload, dict) else None
-            msg = f"DGEG API error on {endpoint} (HTTP {resp.status_code}): {detail or resp.reason or 'no details'}"
-            retry_after = resp.headers.get("Retry-After")
-            if retry_after:
-                # A Retry-After too long to wait out ends up here; say so.
-                msg += f"; the server asks to retry after {retry_after}s"
-            raise DGEGError(msg)
         if not isinstance(payload, dict):
             kind = resp.headers.get("Content-Type", "unknown content")
             msg = (
