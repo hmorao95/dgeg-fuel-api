@@ -53,6 +53,7 @@ def test_default_session_sends_honest_user_agent() -> None:
     assert agent.startswith("dgeg-fuel-api/")
     assert agent.endswith("(+https://github.com/hmorao95/dgeg-fuel-api)")
     assert "Mozilla" not in agent
+    assert client.session.headers["Accept"] == "application/json"
     assert not hasattr(client, "cache_dir")
 
 
