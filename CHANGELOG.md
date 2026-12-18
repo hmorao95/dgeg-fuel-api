@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `.editorconfig` and a pull-request template are added. The pre-commit hooks
   are pinned to commit SHAs and also validate `pyproject.toml`, check `uv.lock`
   and lint the workflows (zizmor, actionlint, check-github-workflows).
+- Every import carries a comment on what the module uses it for, and every
+  docstring summary starts with "This module", "This class", "This method" or
+  "This function".
 
 ### Security
 

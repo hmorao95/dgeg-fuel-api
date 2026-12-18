@@ -1,44 +1,47 @@
-"""Tests for :mod:`dgeg_fuel.client`; the network is faked throughout."""
+"""This module tests :mod:`dgeg_fuel.client`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-import logging
-import time
-from typing import TYPE_CHECKING, cast
+import datetime as dt  # For date bounds
+import logging  # For the log levels caplog captures
+import time  # For patching out sleeps
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    cast,  # For typing the fakes as real objects
+)
 
-import pandas as pd
-import pytest
-import requests
-import wrapkit.testing as wrapkit_testing
-from wrapkit.http import Throttle
+import pandas as pd  # For timestamps and dtype checks
+import pytest  # For fixtures, parameters, patches and raised errors
+import requests  # For the session type in casts
+import wrapkit.testing as wrapkit_testing  # For wrapkit's recording session
+from wrapkit.http import Throttle  # For a fresh throttle
 
 from dgeg_fuel import (
-    RATE_LIMIT,
-    DGEGError,
-    DGEGFuel,
-    RateLimitError,
-    Station,
-    parsing,
+    RATE_LIMIT,  # For the request rate limit
+    DGEGError,  # For the package error
+    DGEGFuel,  # For the client under test
+    RateLimitError,  # For the rate-limit error
+    Station,  # For the station record
+    parsing,  # For the PMD price columns
 )
-from dgeg_fuel import client as dgeg_client
+from dgeg_fuel import client as dgeg_client  # For the client module's page sizes
 from fakes import (
-    DISTRICTS,
-    NONE_FOUND,
-    FakeResponse,
-    FakeSession,
-    assert_formulas_are_text,
-    default_routes,
-    endpoints,
-    formula_frame,
-    make_client,
-    ok,
-    pmd_row,
+    DISTRICTS,  # For the synthetic districts
+    NONE_FOUND,  # For the "Nenhum" answer
+    FakeResponse,  # For a fake answer
+    FakeSession,  # For a fake session
+    assert_formulas_are_text,  # For checking formula-like text
+    default_routes,  # For the fake API's routes
+    endpoints,  # For the endpoints a session was asked for
+    formula_frame,  # For a frame with formula-like text
+    make_client,  # For a client on the fake session
+    ok,  # For the success envelope
+    pmd_row,  # For one PMD row
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable  # For the type of the route handlers
+    from pathlib import Path  # For the output paths
 
 
 # --------------------------------------------------------------------------- #
@@ -47,7 +50,7 @@ if TYPE_CHECKING:
 
 
 def test_default_session_sends_honest_user_agent() -> None:
-    """A client-built session names this package and its home page."""
+    """This function checks that a client-built session names this package and its home page."""
     client = DGEGFuel()
     agent = str(client.session.headers["User-Agent"])
     assert agent.startswith("dgeg-fuel-api/")
@@ -58,14 +61,14 @@ def test_default_session_sends_honest_user_agent() -> None:
 
 
 def test_request_unwraps_envelope_and_no_result() -> None:
-    """``resultado`` comes back; "Nenhum ..." becomes ``None``."""
+    """This function checks that ``resultado`` comes back; "Nenhum ..." becomes ``None``."""
     client, _ = make_client()
     assert client._request("GetDistritos") == DISTRICTS
     assert client._request("PMD", {"pagina": 99}) is None
 
 
 def test_request_raises_on_status_false() -> None:
-    """A false status with any other message raises DGEGError."""
+    """This function checks that a false status with any other message raises DGEGError."""
     routes: dict[str, Callable[[dict[str, str]], FakeResponse]] = {
         "X": lambda _p: FakeResponse(
             200, {"status": False, "mensagem": "Erro interno", "resultado": None}
@@ -77,14 +80,14 @@ def test_request_raises_on_status_false() -> None:
 
 
 def test_request_raises_on_html_redirect() -> None:
-    """Unknown paths answer with an HTML 301, reported as non-JSON."""
+    """This function checks that unknown paths answer with an HTML 301, reported as non-JSON."""
     client, _ = make_client()
     with pytest.raises(DGEGError, match="non-JSON answer for Nope"):
         client._request("Nope")
 
 
 def test_request_raises_on_http_error_with_message() -> None:
-    """An HTTP 400 carries the API's ``Message`` into the error."""
+    """This function checks that an HTTP 400 carries the API's ``Message`` into the error."""
     routes: dict[str, Callable[[dict[str, str]], FakeResponse]] = {
         "GetDadosPosto": lambda _p: FakeResponse(
             400, {"Message": "The request is invalid."}
@@ -96,7 +99,7 @@ def test_request_raises_on_http_error_with_message() -> None:
 
 
 def test_request_raises_on_json_without_envelope() -> None:
-    """JSON lacking ``status`` is not a valid answer."""
+    """This function checks that JSON lacking ``status`` is not a valid answer."""
     routes: dict[str, Callable[[dict[str, str]], FakeResponse]] = {
         "X": lambda _p: FakeResponse(200, {"Message": "odd"})
     }
@@ -106,7 +109,7 @@ def test_request_raises_on_json_without_envelope() -> None:
 
 
 def test_request_retries_server_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """5xx answers are retried with doubling waits, then succeed."""
+    """This function checks that 5xx answers are retried with doubling waits, then succeed."""
     answers = [
         FakeResponse(503, "busy", "text/plain"),
         FakeResponse(502, "busy", "text/plain"),
@@ -122,7 +125,7 @@ def test_request_retries_server_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_request_gives_up_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A persistent 5xx surfaces as DGEGError once retries run out."""
+    """This function checks that a persistent 5xx surfaces as DGEGError once retries run out."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     client, session = make_client(
         routes={"X": lambda _p: FakeResponse(500, "boom", "text/plain")}
@@ -135,7 +138,7 @@ def test_request_gives_up_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> 
 def test_every_request_goes_to_the_api(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing is cached: a repeat request is sent again and nothing is written."""
+    """This function checks that nothing is cached: a repeat request is sent again and nothing is written."""
     monkeypatch.chdir(tmp_path)
     client, session = make_client()
     client._request("GetDistritos")
@@ -145,7 +148,7 @@ def test_every_request_goes_to_the_api(
 
 
 def test_request_after_an_error_reply_asks_again() -> None:
-    """After an API error reply, the next call asks the API again."""
+    """This function checks that after an API error reply, the next call asks the API again."""
     replies = [
         FakeResponse(
             200, {"status": False, "mensagem": "Erro interno", "resultado": None}
@@ -160,7 +163,7 @@ def test_request_after_an_error_reply_asks_again() -> None:
 
 
 def test_nothing_found_is_none_and_asked_again() -> None:
-    """A "Nenhum ..." reply means None, and a repeat asks the API again."""
+    """This function checks that a "Nenhum ..." reply means None, and a repeat asks the API again."""
     empty = {"status": False, "mensagem": "Nenhum posto encontrado", "resultado": None}
     client, session = make_client(
         {"PesquisarPostos": lambda _p: FakeResponse(200, empty)}
@@ -171,38 +174,38 @@ def test_nothing_found_is_none_and_asked_again() -> None:
 
 
 def test_rate_limit_is_one_request_per_second() -> None:
-    """The enforced limit is one request per second, with its source."""
+    """This function checks that the enforced limit is one request per second, with its source."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
 
 
 @pytest.mark.parametrize("rps", [None, 0])
 def test_default_rate_is_the_limit_and_cannot_be_disabled(rps: float | None) -> None:
-    """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
+    """This function checks that ``None`` and ``0`` mean the limit's rate, not "no throttle"."""
     client = DGEGFuel(requests_per_second=rps)
     assert client.throttle.interval == RATE_LIMIT.interval
     assert client.throttle.limit is RATE_LIMIT
 
 
 def test_slower_rate_is_allowed() -> None:
-    """A caller may space requests further apart."""
+    """This function checks that a caller may space requests further apart."""
     assert DGEGFuel(requests_per_second=0.5).throttle.interval == pytest.approx(2.0)
 
 
 def test_faster_rate_raises() -> None:
-    """Asking for more than the limit fails at construction."""
+    """This function checks that asking for more than the limit fails at construction."""
     with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
         DGEGFuel(requests_per_second=2.0)
 
 
 def test_clients_share_one_budget() -> None:
-    """Two clients draw on the same request history (one key per host)."""
+    """This function checks that two clients draw on the same request history (one key per host)."""
     first, second = DGEGFuel(), DGEGFuel()
     assert first.throttle._state is second.throttle._state
 
 
 def test_throttle_waits_between_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The client sleeps out the rest of the one-second interval."""
+    """This function checks that the client sleeps out the rest of the one-second interval."""
     sleeps: list[float] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     monkeypatch.setattr(time, "monotonic", lambda: 100.0)
@@ -213,7 +216,7 @@ def test_throttle_waits_between_requests(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def _counting_throttle(client: DGEGFuel, monkeypatch: pytest.MonkeyPatch) -> list[None]:
-    """Replace the client's throttle wait with a counter; return the tally."""
+    """This function replaces the client's throttle wait with a counter; it returns the tally."""
     waits: list[None] = []
     monkeypatch.setattr(client.throttle, "wait", lambda: waits.append(None))
     return waits
@@ -222,7 +225,7 @@ def _counting_throttle(client: DGEGFuel, monkeypatch: pytest.MonkeyPatch) -> lis
 def test_every_request_waits_on_the_throttle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Catalogues, paged searches and paged averages each wait once per GET."""
+    """This function checks that catalogues, paged searches and paged averages each wait once per GET."""
     monkeypatch.setattr(dgeg_client, "_STATION_PAGE", 2)
     monkeypatch.setattr(dgeg_client, "_PMD_PAGE", 2)
     client, session = make_client()
@@ -236,7 +239,7 @@ def test_every_request_waits_on_the_throttle(
 
 
 def test_retries_wait_on_the_throttle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every retry attempt waits its turn too."""
+    """This function checks that every retry attempt waits its turn too."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     answers = [
         FakeResponse(429, "slow down", "text/plain"),
@@ -251,7 +254,7 @@ def test_retries_wait_on_the_throttle(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_retry_after_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 429 with ``Retry-After`` waits as long as the server asks."""
+    """This function checks that a 429 with ``Retry-After`` waits as long as the server asks."""
     sleeps: list[float] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     answers = [
@@ -264,7 +267,7 @@ def test_retry_after_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_long_retry_after_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A ``Retry-After`` beyond 120 s ends the retries with a clear error."""
+    """This function checks that a ``Retry-After`` beyond 120 s ends the retries with a clear error."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     client, session = make_client(
         routes={
@@ -279,7 +282,7 @@ def test_long_retry_after_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A connection error is retried like a 5xx."""
+    """This function checks that a connection error is retried like a 5xx."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     calls: list[int] = []
 
@@ -297,7 +300,7 @@ def test_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
 def _wrapkit_client(
     *answers: requests.Response | BaseException,
 ) -> tuple[DGEGFuel, wrapkit_testing.FakeSession]:
-    """Build a client on wrapkit's recording session, without the throttle."""
+    """This function builds a client on wrapkit's recording session, without the throttle."""
     session = wrapkit_testing.FakeSession(*answers)
     client = DGEGFuel(backoff=0.0, session=session)
     client.throttle = Throttle()
@@ -305,7 +308,7 @@ def _wrapkit_client(
 
 
 def test_requests_do_not_follow_redirects() -> None:
-    """Every GET is sent with ``allow_redirects=False`` and the timeout."""
+    """This function checks that every GET is sent with ``allow_redirects=False`` and the timeout."""
     client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok(DISTRICTS)))
     assert client._request("GetDistritos") == DISTRICTS
     method, url, kwargs = session.calls[0]
@@ -315,7 +318,7 @@ def test_requests_do_not_follow_redirects() -> None:
 
 
 def test_a_callers_session_keeps_its_user_agent() -> None:
-    """A caller's session with its own User-Agent is left alone."""
+    """This function checks that a caller's session with its own User-Agent is left alone."""
     client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok([])))
     session.headers["User-Agent"] = "caller-agent/1.0"
     client._request("GetDistritos")
@@ -326,7 +329,7 @@ def test_a_callers_session_keeps_its_user_agent() -> None:
 
 
 def test_a_callers_session_with_the_default_agent_names_the_client() -> None:
-    """A session still on requests' own User-Agent sends the client's instead."""
+    """This function checks that a session still on requests' own User-Agent sends the client's instead."""
     client, session = _wrapkit_client(wrapkit_testing.FakeResponse(json=ok([])))
     client._request("GetDistritos")
     assert session.calls[0][2]["headers"] == {"User-Agent": client.user_agent}
@@ -336,7 +339,7 @@ def test_a_callers_session_with_the_default_agent_names_the_client() -> None:
 def test_client_built_session_is_closed_and_a_callers_is_not(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``close`` (or ``with``) closes only a session the client created."""
+    """This function checks that ``close`` (or ``with``) closes only a session the client created."""
     closed: list[bool] = []
     with DGEGFuel() as own:
         monkeypatch.setattr(own.session, "close", lambda: closed.append(True))
@@ -349,7 +352,7 @@ def test_client_built_session_is_closed_and_a_callers_is_not(
 def test_request_line_leaves_out_empty_filters(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The DEBUG request line names the endpoint and the filters that are set."""
+    """This function checks that the DEBUG request line names the endpoint and the filters that are set."""
     client, _ = make_client()
     with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
         client._request("GetMunicipios", {"idDistrito": 11, "idMarca": None})
@@ -359,7 +362,7 @@ def test_request_line_leaves_out_empty_filters(
 def test_retry_is_logged_at_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A retried request is one WARNING line naming the endpoint."""
+    """This function checks that a retried request is one WARNING line naming the endpoint."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     answers = [FakeResponse(503, "busy", "text/plain"), FakeResponse(200, ok([]))]
     client, _ = make_client(routes={"X": lambda _p: answers.pop(0)})
@@ -374,7 +377,7 @@ def test_retry_is_logged_at_warning(
 def test_max_retries_can_change_after_construction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``max_retries`` is read on every request, like ``backoff``."""
+    """This function checks that ``max_retries`` is read on every request, like ``backoff``."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     client, session = make_client(
         routes={"X": lambda _p: FakeResponse(500, "boom", "text/plain")}
@@ -386,7 +389,7 @@ def test_max_retries_can_change_after_construction(
 
 
 def test_repr_shows_the_settings() -> None:
-    """``repr`` shows the timeout and the retry settings."""
+    """This function checks that ``repr`` shows the timeout and the retry settings."""
     assert repr(DGEGFuel(timeout=10.0, max_retries=2, backoff=0.5)) == (
         "DGEGFuel(timeout=10.0, max_retries=2, backoff=0.5)"
     )
@@ -398,7 +401,7 @@ def test_repr_shows_the_settings() -> None:
 
 
 def test_fuel_types() -> None:
-    """Fuel types come back sorted by id with English columns and booleans."""
+    """This function checks that fuel types come back sorted by id with English columns and booleans."""
     client, _ = make_client()
     frame = client.fuel_types()
     assert list(frame.columns) == [
@@ -416,7 +419,7 @@ def test_fuel_types() -> None:
 
 
 def test_id_name_catalogues_are_memoised() -> None:
-    """Brands, station types and districts are read once per client."""
+    """This function checks that brands, station types and districts are read once per client."""
     client, session = make_client()
     assert client.brands()["name"].tolist() == [
         "MARCA A",
@@ -431,7 +434,7 @@ def test_id_name_catalogues_are_memoised() -> None:
 
 
 def test_municipalities_all_and_by_district_name() -> None:
-    """All municipalities, or one district's, resolved from its name."""
+    """This function checks all municipalities, or one district's, resolved from its name."""
     client, session = make_client()
     everything = client.municipalities()
     assert len(everything) == 3
@@ -442,7 +445,7 @@ def test_municipalities_all_and_by_district_name() -> None:
 
 
 def test_resolve_names_and_ids() -> None:
-    """Ids pass through; names match case- and accent-insensitively."""
+    """This function checks that ids pass through; names match case- and accent-insensitively."""
     client, session = make_client()
     assert client._resolve([3201, "2101", "GASOLEO SIMPLES"], "fuel") == [3201, 2101]
     assert client._resolve(None, "fuel") == []
@@ -453,7 +456,7 @@ def test_resolve_names_and_ids() -> None:
 
 
 def test_resolve_unknown_name_raises() -> None:
-    """An unknown name raises a ValueError listing known names."""
+    """This function checks that an unknown name raises a ValueError listing known names."""
     client, _ = make_client()
     with pytest.raises(
         ValueError,
@@ -463,7 +466,7 @@ def test_resolve_unknown_name_raises() -> None:
 
 
 def test_resolve_one_rejects_several() -> None:
-    """Single-valued filters reject more than one id."""
+    """This function checks that single-valued filters reject more than one id."""
     client, _ = make_client()
     with pytest.raises(ValueError, match="Expected one district"):
         client._resolve_one("1,11", "district")
@@ -475,7 +478,7 @@ def test_resolve_one_rejects_several() -> None:
 
 
 def test_stations_pages_and_parses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every page is fetched; prices, units and times are parsed."""
+    """This function checks that every page is fetched; prices, units and times are parsed."""
     monkeypatch.setattr(dgeg_client, "_STATION_PAGE", 2)
     client, session = make_client()
     frame = client.stations(
@@ -510,7 +513,7 @@ def test_stations_pages_and_parses(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_stations_stops_at_quantidade() -> None:
-    """A short page ends the loop without asking for another."""
+    """This function checks that a short page ends the loop without asking for another."""
     client, session = make_client()
     frame = client.stations(fuels="Gasóleo simples")
     assert frame["fuel"].unique().tolist() == ["Gasóleo simples"]
@@ -518,7 +521,7 @@ def test_stations_stops_at_quantidade() -> None:
 
 
 def test_stations_municipality_names_without_district() -> None:
-    """Without a district, municipality names resolve nationally."""
+    """This function checks that without a district, municipality names resolve nationally."""
     client, session = make_client()
     client.stations(municipalities=["Oeiras", "Porto"])
     query = next(p for e, p in session.calls if e == "PesquisarPostos")
@@ -526,7 +529,7 @@ def test_stations_municipality_names_without_district() -> None:
 
 
 def test_stations_none_found_is_empty() -> None:
-    """No station found yields an empty frame with the usual columns."""
+    """This function checks that no station found yields an empty frame with the usual columns."""
     client, _ = make_client()
     frame = client.stations(brand=99)
     assert frame.empty
@@ -539,7 +542,7 @@ def test_stations_none_found_is_empty() -> None:
 
 
 def test_station_details() -> None:
-    """GetDadosPosto becomes a Station with parsed prices."""
+    """This function checks that GetDadosPosto becomes a Station with parsed prices."""
     client, _ = make_client()
     info = client.station(10001)
     assert isinstance(info, Station)
@@ -554,14 +557,14 @@ def test_station_details() -> None:
 
 
 def test_station_unknown_id_raises() -> None:
-    """An all-null answer means the id does not exist."""
+    """This function checks that an all-null answer means the id does not exist."""
     client, _ = make_client()
     with pytest.raises(ValueError, match="No station with id 1"):
         client.station(1)
 
 
 def test_station_prices_frame() -> None:
-    """The price board comes back as a tidy frame."""
+    """This function checks that the price board comes back as a tidy frame."""
     client, _ = make_client()
     frame = client.station_prices(10001)
     assert frame.columns.tolist() == [
@@ -581,7 +584,7 @@ def test_station_prices_frame() -> None:
 
 
 def test_daily_averages_pages_by_date(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pages hold N dates; paging stops at a page with fewer."""
+    """This function checks that pages hold N dates; paging stops at a page with fewer."""
     monkeypatch.setattr(dgeg_client, "_PMD_PAGE", 2)
     client, session = make_client()
     frame = client.daily_averages(
@@ -607,7 +610,7 @@ def test_daily_averages_pages_by_date(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_daily_averages_stops_on_no_result(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A full last page is followed by a "Nenhum" page, which ends the loop."""
+    """This function checks that a full last page is followed by a "Nenhum" page, which ends the loop."""
     monkeypatch.setattr(dgeg_client, "_PMD_PAGE", 1)
     routes = default_routes()
     pages = {"1": [pmd_row("2026-10-25", "Gasóleo simples", "1,974")]}
@@ -621,7 +624,7 @@ def test_daily_averages_stops_on_no_result(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_daily_averages_defaults_and_empty() -> None:
-    """Default range is the last 30 days; no rows gives an empty frame."""
+    """This function checks that default range is the last 30 days; no rows gives an empty frame."""
     routes = default_routes()
     routes["PMD"] = lambda _p: FakeResponse(200, NONE_FOUND)
     client, session = make_client(routes=routes)
@@ -637,7 +640,7 @@ def test_daily_averages_defaults_and_empty() -> None:
 
 
 def test_daily_averages_rejects_reversed_range() -> None:
-    """A start after the end is a user error."""
+    """This function checks that a start after the end is a user error."""
     client, _ = make_client()
     with pytest.raises(ValueError, match="after end"):
         client.daily_averages(start="2026-10-26", end="2026-10-01")
@@ -649,7 +652,7 @@ def test_daily_averages_rejects_reversed_range() -> None:
 
 
 def test_writers(tmp_path: Path) -> None:
-    """Each writer fetches the named dataset and writes the file."""
+    """This function checks that each writer fetches the named dataset and writes the file."""
     client, _ = make_client()
     csv = client.to_csv(tmp_path / "s.csv", "stations", fuels=3201)
     assert pd.read_csv(csv)["price"].tolist() == pytest.approx([1.859, 1.869, 2.049])
@@ -665,14 +668,14 @@ def test_writers(tmp_path: Path) -> None:
 def test_to_excel_writes_formulas_as_text(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """to_excel stores text starting with ``=``, header included, as text."""
+    """This function checks that to_excel stores text starting with ``=``, header included, as text."""
     client, _ = make_client()
     monkeypatch.setattr(client, "districts", formula_frame)
     assert_formulas_are_text(client.to_excel(tmp_path / "f.xlsx", "districts"))
 
 
 def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:
-    """A ``.xls`` or ``.csv`` name is refused, as pandas refused it, not written."""
+    """This function checks that a ``.xls`` or ``.csv`` name is refused, as pandas refused it, not written."""
     client, _ = make_client()
     for name in ("f.xls", "f.csv"):
         with pytest.raises(ValueError, match="No engine for filetype"):
@@ -681,14 +684,14 @@ def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:
 
 
 def test_writers_reject_unknown_dataset(tmp_path: Path) -> None:
-    """An unknown dataset name is a ValueError."""
+    """This function checks that an unknown dataset name is a ValueError."""
     client, _ = make_client()
     with pytest.raises(ValueError, match="Unknown dataset 'prices'"):
         client.to_csv(tmp_path / "x.csv", "prices")
 
 
 def test_request_is_logged(caplog: pytest.LogCaptureFixture) -> None:
-    """Each request and its status are logged at DEBUG, without blank filters."""
+    """This function checks that each request and its status are logged at DEBUG, without blank filters."""
     client, _ = make_client()
     with caplog.at_level(logging.DEBUG, logger="dgeg_fuel"):
         client._request("GetMunicipios", {"idDistrito": 11, "x": None})
@@ -700,7 +703,7 @@ def test_request_is_logged(caplog: pytest.LogCaptureFixture) -> None:
 def test_retry_is_logged_as_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A retried 5xx answer is logged at WARNING with the wait."""
+    """This function checks that a retried 5xx answer is logged at WARNING with the wait."""
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     answers = [FakeResponse(503, "busy", "text/plain"), FakeResponse(200, ok([]))]
     client, _ = make_client(routes={"X": lambda _p: answers.pop(0)})
@@ -712,7 +715,7 @@ def test_retry_is_logged_as_warning(
 def test_fetch_summaries_are_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Station searches and daily averages log each page and a summary."""
+    """This function checks that station searches and daily averages log each page and a summary."""
     monkeypatch.setattr(dgeg_client, "_STATION_PAGE", 2)
     monkeypatch.setattr(dgeg_client, "_PMD_PAGE", 2)
     client, _ = make_client()
@@ -731,7 +734,7 @@ def test_fetch_summaries_are_logged(
 def test_writers_log_rows_written(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Every export logs how many rows went where."""
+    """This function checks that every export logs how many rows went where."""
     client, _ = make_client()
     path = tmp_path / "d.csv"
     with caplog.at_level(logging.INFO, logger="dgeg_fuel"):

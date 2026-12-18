@@ -1,5 +1,5 @@
 """
-Pure helpers that read the DGEG API's answers; no HTTP.
+This module holds pure helpers that read the DGEG API's answers; no HTTP.
 
 They fold names for matching, parse Portuguese price text ("1,959 €",
 "2,149 €/litro") to floats, normalise filter arguments and dates, build the
@@ -8,17 +8,17 @@ from a "nothing found" one. The column maps rename the API's Portuguese field
 names to snake_case English.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt  # Default date ranges and date parsing.
-import re  # Splits price text into number and unit.
-import unicodedata  # Strips accents when matching names against the catalogues.
-from typing import TYPE_CHECKING, Any  # Typing helpers.
+import datetime as dt  # For default date ranges and date parsing
+import re  # For splitting price text into number and unit
+import unicodedata  # For stripping accents when matching names
+from typing import TYPE_CHECKING, Any  # For type-checking imports and loose series
 
-import pandas as pd  # The core tabular data type used throughout the package.
+import pandas as pd  # For the price columns and boards
 
 if TYPE_CHECKING:
-    from dgeg_fuel.models import Station
+    from dgeg_fuel.models import Station  # For the station record a board is built from
 
 # The API's "nothing found" messages all start with this word.
 _NO_RESULT = "nenhum"
@@ -72,7 +72,7 @@ _PMD_PRICES = [
 # --------------------------------------------------------------------------- #
 def _normalise(text: str) -> str:
     """
-    Fold a name for matching: strip accents, casefold and collapse spaces.
+    This function folds a name for matching: it strips accents, casefolds and collapses spaces.
 
     Args:
         text (str): A catalogue name or a user-supplied name.
@@ -87,7 +87,7 @@ def _normalise(text: str) -> str:
 
 def _parse_price(text: object) -> tuple[float | None, str | None]:
     """
-    Split a Portuguese price string into a float in euros and its unit.
+    This function splits a Portuguese price string into a float in euros and its unit.
 
     The API writes prices with a decimal comma and a euro sign, sometimes with a
     unit: ``"1,959 €"``, ``"2,149 €/litro"``, ``"3,124 €/kg"``. A dot is read as
@@ -118,7 +118,7 @@ def _parse_price(text: object) -> tuple[float | None, str | None]:
 
 def _price_column(series: pd.Series[Any]) -> pd.Series[float]:
     """
-    Parse a column of price strings to floats (missing where unparseable).
+    This function parses a column of price strings to floats (missing where unparseable).
 
     Args:
         series (pd.Series[Any]): Raw price strings.
@@ -131,7 +131,7 @@ def _price_column(series: pd.Series[Any]) -> pd.Series[float]:
 
 def _as_list(values: object) -> list[object]:
     """
-    Turn a scalar, a comma-separated string or an iterable into a flat list.
+    This function turns a scalar, a comma-separated string or an iterable into a flat list.
 
     Fire hands ``--fuels 3201,2101`` over as a tuple and ``--fuels "Gasóleo
     simples"`` as a string, so both shapes must be accepted.
@@ -154,7 +154,7 @@ def _as_list(values: object) -> list[object]:
 
 def _to_date(value: str | dt.date | None, default: dt.date) -> dt.date:
     """
-    Parse an ISO date string (or pass a date through), with a default.
+    This function parses an ISO date string (or passes a date through), with a default.
 
     Args:
         value (str | dt.date | None): ``"YYYY-MM-DD"``, a date, or ``None``.
@@ -181,7 +181,7 @@ def _to_date(value: str | dt.date | None, default: dt.date) -> dt.date:
 
 def _prices_frame(info: Station) -> pd.DataFrame:
     """
-    Build the price-board frame of a :class:`Station`.
+    This function builds the price-board frame of a :class:`Station`.
 
     Args:
         info (Station): A station read with :meth:`DGEGFuel.station`.
@@ -201,7 +201,7 @@ def _prices_frame(info: Station) -> pd.DataFrame:
 
 def _is_error(payload: dict[str, Any]) -> bool:
     """
-    Tell whether an API envelope reports an error.
+    This function tells whether an API envelope reports an error.
 
     ``status: true`` is an answer, and so is ``status: false`` with a
     "Nenhum ..." message (nothing matched); any other ``status: false`` is an

@@ -1,25 +1,25 @@
-"""Tests for ``python -m dgeg_fuel``."""
+"""This module tests ``python -m dgeg_fuel``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import os
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs python -m dgeg_fuel --help
-import sys
-from pathlib import Path
+import os  # For the environment of the child process
+import subprocess  # For running ``python -m dgeg_fuel``  # ruff: ignore[suspicious-subprocess-import] - runs python -m dgeg_fuel --help
+import sys  # For the running Python interpreter
+from pathlib import Path  # For the repository root
 
-from dgeg_fuel import __main__ as entry
-from dgeg_fuel import cli
+from dgeg_fuel import __main__ as entry  # For the ``__main__`` module under test
+from dgeg_fuel import cli  # For the console-script entry point
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_main_module_runs_cli() -> None:
-    """``python -m dgeg_fuel`` runs the console-script entry point."""
+    """This function checks that ``python -m dgeg_fuel`` runs the console-script entry point."""
     assert vars(entry)["cli"] is cli.cli
 
 
 def test_python_dash_m_help() -> None:
-    """``python -m dgeg_fuel --help`` shows the help and exits 0."""
+    """This function checks that ``python -m dgeg_fuel --help`` shows the help and exits 0."""
     result = subprocess.run(
         [sys.executable, "-m", "dgeg_fuel", "--help"],
         capture_output=True,

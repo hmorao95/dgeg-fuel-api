@@ -1,15 +1,15 @@
-"""Tests for the package interface: exports and versions."""
+"""This module tests the package interface: exports and versions."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
+from pathlib import Path  # For the repository root
 
-import dgeg_fuel
-from dgeg_fuel import cli
+import dgeg_fuel  # For the package version and exports
+from dgeg_fuel import cli  # For the CLI entry point
 
 
 def test_version_matches_citation_and_readme() -> None:
-    """pyproject.toml, CITATION.cff, the README citation and the package agree."""
+    """This function checks that pyproject.toml, CITATION.cff, the README citation and the package agree."""
     root = Path(__file__).resolve().parents[1]
     pyproject = (root / "pyproject.toml").read_text("utf-8")
     citation = (root / "CITATION.cff").read_text("utf-8")
@@ -21,7 +21,7 @@ def test_version_matches_citation_and_readme() -> None:
 
 
 def test_public_names() -> None:
-    """The package exports the same names as before the move to modules."""
+    """This function checks that the package exports the same names as before the move to modules."""
     assert sorted(dgeg_fuel.__all__) == [
         "DGEGError",
         "DGEGFuel",

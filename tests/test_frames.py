@@ -1,25 +1,25 @@
-"""Tests for :mod:`dgeg_fuel.frames`: tidy output and polars; no network."""
+"""This module tests :mod:`dgeg_fuel.frames`: tidy output and polars; no network."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import sys
-from typing import TYPE_CHECKING
+import sys  # For hiding polars from the import system
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-import polars as pl
-import pytest
+import pandas as pd  # For comparing frames and timestamps
+import polars as pl  # For checking the polars frames
+import pytest  # For patches, approximations and raised errors
 
-from dgeg_fuel import client as dgeg_client
+from dgeg_fuel import client as dgeg_client  # For the client module's page size
 from dgeg_fuel import (
-    frames,
+    frames,  # For the daily-average measures
 )
 from fakes import (
-    make_client,
-    string_dtyped,
+    make_client,  # For a client on the fake session
+    string_dtyped,  # For checking string dtypes
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the output paths
 
 # --------------------------------------------------------------------------- #
 # Tidy output, polars and incremental updates
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 def test_tidy_daily_averages_melts_measures(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Daily averages: one row per date, fuel and measure (``variable``)."""
+    """This function checks daily averages: one row per date, fuel and measure (``variable``)."""
     monkeypatch.setattr(dgeg_client, "_PMD_PAGE", 2)
     client, _ = make_client()
     frame = client.daily_averages(start="2026-10-19", end="2026-10-26", tidy=True)
@@ -53,7 +53,7 @@ def test_tidy_daily_averages_melts_measures(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_tidy_stations_and_station_prices() -> None:
-    """Station prices: date is updated_at; station_id and fuel identify."""
+    """This function checks station prices: date is updated_at; station_id and fuel identify."""
     client, _ = make_client()
     frame = client.stations(tidy=True)
     assert frame.columns.tolist() == ["date", "station_id", "fuel", "value", "unit"]
@@ -70,7 +70,7 @@ def test_tidy_stations_and_station_prices() -> None:
 
 
 def test_tidy_missing_unit_is_na() -> None:
-    """A price with no unit gets <NA>."""
+    """This function checks that a price with no unit gets <NA>."""
     frame = pd.DataFrame(
         {
             "station_id": [1],
@@ -84,7 +84,7 @@ def test_tidy_missing_unit_is_na() -> None:
 
 
 def test_as_polars(monkeypatch: pytest.MonkeyPatch) -> None:
-    """as_polars gives polars frames with the same columns, tidy or not."""
+    """This function checks that as_polars gives polars frames with the same columns, tidy or not."""
     client, _ = make_client()
     frame = client.stations(as_polars=True)
     assert isinstance(frame, pl.DataFrame)
@@ -103,7 +103,7 @@ def test_as_polars(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_writers_take_tidy_but_not_polars(tmp_path: Path) -> None:
-    """Tidy flows through the writers; as_polars is refused there."""
+    """This function checks that tidy flows through the writers; as_polars is refused there."""
     client, _ = make_client()
     path = client.to_parquet(tmp_path / "t.parquet", "stations", tidy=True)
     pd.testing.assert_frame_equal(pd.read_parquet(path), client.stations(tidy=True))

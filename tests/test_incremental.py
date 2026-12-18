@@ -1,32 +1,32 @@
-"""Tests for :mod:`dgeg_fuel.incremental`: update_csv and new_observations; no network."""
+"""This module tests :mod:`dgeg_fuel.incremental`: update_csv and new_observations; no network."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-import pytest
+import pandas as pd  # For reading the updated CSV files
+import pytest  # For parameters, approximations and raised errors
 
 from dgeg_fuel import (
-    frames,
+    frames,  # For the daily-average measures
 )
 from fakes import (
-    STATION_ROWS,
-    FakeResponse,
-    default_routes,
-    make_client,
-    ok,
-    pmd_routes,
-    pmd_row,
+    STATION_ROWS,  # For the synthetic station rows
+    FakeResponse,  # For a fake answer
+    default_routes,  # For the fake API's routes
+    make_client,  # For a client on the fake session
+    ok,  # For the success envelope
+    pmd_routes,  # For routes serving PMD pages
+    pmd_row,  # For one PMD row
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the CSV paths
 
 
 @pytest.mark.parametrize("tidy", [False, True])
 def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
-    """First run, append-only-new, revision overwrite, idempotent rerun."""
+    """This function checks the first run, append-only-new, revision overwrite and an idempotent rerun."""
     csv = tmp_path / "pmd.csv"
     day1 = [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
     client, _ = make_client(routes=pmd_routes({"1": day1}))
@@ -65,7 +65,7 @@ def test_update_csv_daily_averages(tmp_path: Path, tidy: bool) -> None:
 
 
 def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
-    """Station prices form a log: a new updated_at appends, ids round-trip."""
+    """This function checks that station prices form a log: a new updated_at appends, ids round-trip."""
     csv = tmp_path / "prices.csv"
     client, _ = make_client()
     assert len(client.update_csv(csv, "stations")) == 3
@@ -86,7 +86,7 @@ def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
 
 
 def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
-    """new_observations works on frames and paths; revisions are optional."""
+    """This function checks that new_observations works on frames and paths; revisions are optional."""
     routes = pmd_routes({"1": [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]})
     client, _ = make_client(routes=routes)
     have = client.daily_averages()
@@ -102,7 +102,7 @@ def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
 
 
 def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
-    """A catalogue has no time key to upsert on."""
+    """This function checks that a catalogue has no time key to upsert on."""
     client, _ = make_client()
     with pytest.raises(ValueError, match="time key"):
         client.update_csv(tmp_path / "f.csv", "fuel_types")
@@ -110,7 +110,7 @@ def test_update_csv_rejects_catalogues(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("tidy", [False, True])
 def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
-    """A CSV in the other shape (tidy or not) raises and is left untouched."""
+    """This function checks that a CSV in the other shape (tidy or not) raises and is left untouched."""
     csv = tmp_path / "pmd.csv"
     day = [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
     client, _ = make_client(routes=pmd_routes({"1": day}))

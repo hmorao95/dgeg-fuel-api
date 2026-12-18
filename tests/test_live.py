@@ -1,20 +1,20 @@
-"""Live smoke test against the real DGEG API (run with ``pytest -m live``)."""
+"""This module holds a live smoke test against the real DGEG API (run with ``pytest -m live``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
+import datetime as dt  # For the date range of the live query
 
-import pytest
+import pytest  # For the live marker
 
 from dgeg_fuel import (
-    DGEGFuel,
+    DGEGFuel,  # For the client under test
 )
-from dgeg_fuel import client as dgeg_client
+from dgeg_fuel import client as dgeg_client  # For the first daily-average date
 
 
 @pytest.mark.live
 def test_live_smoke() -> None:
-    """The real API answers the catalogues, a station search and the averages."""
+    """This function checks that the real API answers the catalogues, a station search and the averages."""
     client = DGEGFuel()
     fuels = client.fuel_types()
     assert {3201, 2101} <= set(fuels["id"])

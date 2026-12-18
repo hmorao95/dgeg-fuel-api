@@ -1,26 +1,36 @@
 """
-Command-line interface of :mod:`dgeg_fuel`, built with python-fire.
+This module is the command-line interface of :mod:`dgeg_fuel`, built with python-fire.
 
 :class:`_Cli` maps each subcommand onto a :class:`~dgeg_fuel.DGEGFuel` method;
 :func:`main` runs it with one-line error messages, and :func:`cli` is the
 target of the ``dgeg-fuel`` console script and of ``python -m dgeg_fuel``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io  # Checks the type of the standard streams.
-import sys  # The standard streams, switched to UTF-8 when piped.
-from typing import Any  # Typing helpers.
+import io  # For checking the type of the standard streams
+import sys  # For the standard streams, switched to UTF-8 when piped
+from typing import Any  # For loose dataset arguments
 
-import requests  # Network errors are expected, so they print one line.
+import requests  # For the network errors printed as one line
 
 # Shared plumbing of the author's API wrappers: CLI logging and runner.
-from wrapkit.cli import as_text, resolve_out, run
-from wrapkit.log import LOG_LEVELS, configure_logging
+from wrapkit.cli import (
+    as_text,  # For dates given as numbers
+    resolve_out,  # For resolving ``--out`` paths
+    run,  # For running Fire with one-line errors
+)
+from wrapkit.log import (
+    LOG_LEVELS,  # For the accepted log levels
+    configure_logging,  # For the CLI's console and file handlers
+)
 
-from dgeg_fuel.client import DGEGFuel, _log
-from dgeg_fuel.exceptions import DGEGError
-from dgeg_fuel.parsing import _prices_frame
+from dgeg_fuel.client import (
+    DGEGFuel,  # For the client the commands call
+    _log,  # For the package logger
+)
+from dgeg_fuel.exceptions import DGEGError  # For the package error printed as one line
+from dgeg_fuel.parsing import _prices_frame  # For a station's price board
 
 # Levels accepted by the CLI's ``--log-level`` flag.
 _LOG_LEVELS = LOG_LEVELS
@@ -32,7 +42,7 @@ _CLI_HANDLER_FLAG = "_dgeg_fuel_cli_handler"
 
 def _configure_logging(level: str = "WARNING", log_file: str | None = None) -> None:
     """
-    Attach the CLI's console (and optional file) handlers to the package logger.
+    This function attaches the CLI's console (and optional file) handlers to the package logger.
 
     Only the command line calls this; the library itself never configures
     logging. Delegates to :func:`wrapkit.log.configure_logging`: colored records
@@ -51,7 +61,7 @@ def _configure_logging(level: str = "WARNING", log_file: str | None = None) -> N
 
 class _Cli:
     """
-    Command-line facade over :class:`DGEGFuel`, exposed through python-fire.
+    This class is the command-line facade over :class:`DGEGFuel`, exposed through python-fire.
 
     Each method becomes a subcommand. Tables are returned as text; with ``--out``
     they are written to a file instead, the suffix picking the format
@@ -64,7 +74,7 @@ class _Cli:
 
     def __init__(self, log_level: str = "WARNING", log_file: str | None = None) -> None:
         """
-        Set up CLI logging and a default :class:`DGEGFuel` client.
+        This method sets up CLI logging and a default :class:`DGEGFuel` client.
 
         Tests replace the ``_dgeg`` attribute with a network-mocked client.
 
@@ -84,7 +94,7 @@ class _Cli:
 
     def _emit(self, dataset: str, out: str | None, **kwargs: Any) -> str:
         """
-        Print a dataset as text, or write it to ``out``.
+        This method prints a dataset as text, or writes it to ``out``.
 
         Args:
             dataset (str): The dataset name (see :meth:`DGEGFuel._frame`).
@@ -111,7 +121,7 @@ class _Cli:
 
     def fuel_types(self, out: str | None = None) -> str:
         """
-        List the fuel types and their ids.
+        This method lists the fuel types and their ids.
 
         Args:
             out (str | None): Write to this file instead of printing.
@@ -123,7 +133,7 @@ class _Cli:
 
     def brands(self, out: str | None = None) -> str:
         """
-        List the station brands and their ids.
+        This method lists the station brands and their ids.
 
         Args:
             out (str | None): Write to this file instead of printing.
@@ -135,7 +145,7 @@ class _Cli:
 
     def station_types(self, out: str | None = None) -> str:
         """
-        List the station types and their ids.
+        This method lists the station types and their ids.
 
         Args:
             out (str | None): Write to this file instead of printing.
@@ -147,7 +157,7 @@ class _Cli:
 
     def districts(self, out: str | None = None) -> str:
         """
-        List the districts and their ids.
+        This method lists the districts and their ids.
 
         Args:
             out (str | None): Write to this file instead of printing.
@@ -161,7 +171,7 @@ class _Cli:
         self, district: str | None = None, out: str | None = None
     ) -> str:
         """
-        List municipalities, optionally within one district.
+        This method lists municipalities, optionally within one district.
 
         Args:
             district (str | None): District id or name.
@@ -183,7 +193,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Search stations and their current prices.
+        This method searches stations and their current prices.
 
         Args:
             fuels (Any): Fuel ids or names, comma-separated.
@@ -213,7 +223,7 @@ class _Cli:
         self, station_id: int, out: str | None = None, tidy: bool = False
     ) -> str:
         """
-        Show one station's details and prices, or write its prices to ``out``.
+        This method shows one station's details and prices, or writes its prices to ``out``.
 
         Args:
             station_id (int): The station id.
@@ -252,7 +262,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Download daily national average prices.
+        This method downloads daily national average prices.
 
         Args:
             fuels (Any): Fuel ids or names, comma-separated; all if omitted.
@@ -285,7 +295,7 @@ class _Cli:
         station_id: int | None = None,
     ) -> str:
         """
-        Incrementally update a CSV (``dgeg-fuel update-csv PATH ...``).
+        This method incrementally updates a CSV (``dgeg-fuel update-csv PATH ...``).
 
         Args:
             path (str): The CSV to create or update; a bare name goes to
@@ -324,7 +334,7 @@ class _Cli:
 
 def main() -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     Expected errors (unknown name, API error, network failure) print a one-line
     ``Error: ...`` message and exit with code 1; the traceback still goes to the
@@ -342,7 +352,7 @@ def main() -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so Portuguese text (``Gasóleo``) piped to another program or
@@ -358,7 +368,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``dgeg-fuel`` console script (and ``python -m dgeg_fuel``).
+    This function runs the ``dgeg-fuel`` console script (and ``python -m dgeg_fuel``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0
