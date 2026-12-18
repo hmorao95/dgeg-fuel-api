@@ -2,14 +2,15 @@
 
 [![CI](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml/badge.svg)](https://hmorao95.github.io/dgeg-fuel-api/)
+[![PyPI](https://img.shields.io/pypi/v/dgeg-fuel-api.svg)](https://pypi.org/project/dgeg-fuel-api/)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
 [![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
-[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](https://github.com/hmorao95/dgeg-fuel-api/blob/main/CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/hmorao95/dgeg-fuel-api/blob/main/LICENSE)
 
 A small, typed Python wrapper around the Portuguese
 [DGEG fuel-price portal](https://precoscombustiveis.dgeg.gov.pt/).
@@ -46,10 +47,13 @@ handles those details:
 ## Installation
 
 ```bash
-git clone https://github.com/hmorao95/dgeg-fuel-api.git
-cd dgeg-fuel-api
-uv sync
+uv add dgeg-fuel-api
+# or
+pip install dgeg-fuel-api
 ```
+
+The package needs Python 3.12 or later. To work on the code, clone the
+repository instead (see [Development](#development)).
 
 ## Usage
 
@@ -121,7 +125,9 @@ then `date`.
 `tidy=True`). polars is an optional extra:
 
 ```bash
-uv add "dgeg-fuel-api[polars] @ git+https://github.com/hmorao95/dgeg-fuel-api.git"
+uv add "dgeg-fuel-api[polars]"
+# or
+pip install "dgeg-fuel-api[polars]"
 ```
 
 ### Incremental updates
@@ -289,23 +295,26 @@ docs/                  Sphinx site.
 ## Development
 
 ```bash
+git clone https://github.com/hmorao95/dgeg-fuel-api.git
+cd dgeg-fuel-api
 uv sync
 uv run pytest               # network-mocked tests + coverage
 uv run pytest -m live       # one smoke test against the real API
 ```
 
-See [AGENTS.md](AGENTS.md) for the full quality gate (ruff, codespell, deptry,
-interrogate, strict mypy, ty, pytest and the docs build), which CI runs on every
-push. The tests use a fake HTTP session and never call the API.
+See [AGENTS.md](https://github.com/hmorao95/dgeg-fuel-api/blob/main/AGENTS.md)
+for the full quality gate (ruff, codespell, deptry, interrogate, strict mypy,
+ty, pytest and the docs build), which CI runs on every push. The tests use a
+fake HTTP session and never call the API.
 
 The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 3.12, set in `.python-version` (uv downloads it if needed).
 
 ## Citation
 
-If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
+If you use this package, please cite it (see [CITATION.cff](https://github.com/hmorao95/dgeg-fuel-api/blob/main/CITATION.cff)):
 
-> Morão, H. (2026). *dgeg-fuel-api* (version 0.4.0). https://github.com/hmorao95/dgeg-fuel-api
+> Morão, H. (2026). *dgeg-fuel-api* (version 0.5.0). https://github.com/hmorao95/dgeg-fuel-api
 
 ## Data and terms
 
@@ -345,5 +354,5 @@ averages, the `date` of each average) and cite, for example:
 
 The client uses the portal's undocumented JSON API and identifies
 itself with a User-Agent naming this package. This repository ships no data:
-the test payloads are synthetic ([tests/NOTICE.md](tests/NOTICE.md)).
+the test payloads are synthetic ([tests/NOTICE.md](https://github.com/hmorao95/dgeg-fuel-api/blob/main/tests/NOTICE.md)).
 Not affiliated with or endorsed by DGEG.

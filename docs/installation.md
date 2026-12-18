@@ -2,25 +2,29 @@
 
 Requires Python 3.12 or newer.
 
-The package is not on PyPI yet. Clone the repository and let
-[uv](https://docs.astral.sh/uv/) set up the environment:
+Install it from [PyPI](https://pypi.org/project/dgeg-fuel-api/) into a
+[uv](https://docs.astral.sh/uv/) project, or with pip:
 
 ```bash
-git clone https://github.com/hmorao95/dgeg-fuel-api.git
-cd dgeg-fuel-api
-uv sync
-```
-
-Or add it to a uv project straight from GitHub:
-
-```bash
-uv add git+https://github.com/hmorao95/dgeg-fuel-api.git
+uv add dgeg-fuel-api
+# or
+pip install dgeg-fuel-api
 ```
 
 `as_polars=True` needs the optional `polars` extra:
 
 ```bash
-uv add "dgeg-fuel-api[polars] @ git+https://github.com/hmorao95/dgeg-fuel-api.git"
+uv add "dgeg-fuel-api[polars]"
+# or
+pip install "dgeg-fuel-api[polars]"
+```
+
+To work on the code, clone the repository and let uv set up the environment:
+
+```bash
+git clone https://github.com/hmorao95/dgeg-fuel-api.git
+cd dgeg-fuel-api
+uv sync
 ```
 
 ## No API key
