@@ -193,8 +193,13 @@ class DGEGFuel(BaseClient):
     # Answers are decoded with the encoding requests picks, not a forced one.
     response_encoding = None
     # A caller's session keeps a User-Agent of its own (requests' default one
-    # is replaced by the client's).
+    # is replaced by the client's); the session the client creates carries
+    # it in its headers.
     force_user_agent = False
+    session_user_agent = True
+    # max_retries and backoff can be changed on the client: _retry_policy
+    # builds the rules again for every request.
+    live_retry_policy = True
 
     def __init__(
         self,
@@ -217,15 +222,14 @@ class DGEGFuel(BaseClient):
             backoff (float): Initial retry wait in seconds.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        # Read by _retry_policy on every request, so a change takes effect.
+        # Read by _retry_policy on every request (live_retry_policy), so a
+        # change takes effect.
         self.max_retries = max_retries
         self.backoff = backoff
         super().__init__(
             timeout=timeout, session=session, requests_per_second=requests_per_second
         )
         if session is None:
-            # Set outright: a fresh session already carries python-requests/x.y.
-            self.session.headers["User-Agent"] = self.user_agent
             self.session.headers["Accept"] = "application/json"
         # One budget per host: shared by every client in this process. Public
         # and replaceable; every request waits on whatever it holds.
@@ -267,8 +271,8 @@ class DGEGFuel(BaseClient):
         """
         Return the retry rules from ``max_retries`` and ``backoff``.
 
-        :meth:`_get` asks again for every request, so a change to either
-        attribute applies to the next request.
+        Asked again for every request (``live_retry_policy``), so a change
+        to either attribute applies to the next request.
 
         Returns:
             RetryPolicy: 429 and every 5xx retried ``max_retries`` times,
@@ -374,7 +378,6 @@ class DGEGFuel(BaseClient):
             params=dict(params),
             label=endpoint,
             allow_redirects=False,
-            retry_policy=self._retry_policy(),
         )
 
     def _request(

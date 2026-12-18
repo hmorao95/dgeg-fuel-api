@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `DGEGFuel` is built on wrapkit's `BaseClient` (`wrapkit.client`), which
   now provides the session handling, the User-Agent, the timeout, the
@@ -29,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
     other User-Agent keeps it;
   - a transport error is re-raised as a copy of the same type, without its
     chained cause.
+- The client uses what wrapkit 0.9 adds in place of its own code: the retry
+  rules are rebuilt for every request by `live_retry_policy` (so `_get` no
+  longer passes them to each call), and the session the client creates
+  gets the User-Agent through `session_user_agent`. No change in behaviour.
 - The documentation is published to GitHub Pages, at
   <https://hmorao95.github.io/dgeg-fuel-api/>: the Docs workflow deploys the site
   on pushes to `main` instead of keeping it as a `docs-html` run artifact.
