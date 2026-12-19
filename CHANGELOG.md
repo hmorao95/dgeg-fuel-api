@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots of the raw answers.
 - `tests/NOTICE.md` now says that commits from 2026-10-30 to 2026-12-05
   (tags v0.1.0 to v0.3.4) held trimmed real DGEG answers, and credits DGEG
   as their source.
