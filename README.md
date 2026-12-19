@@ -1,8 +1,12 @@
 # dgeg-fuel-api
+*This project is independent and not affiliated with or endorsed by the Directorate-General for Energy and Geology (DGEG).*
+*It was built to make research data extraction from the Directorate-General for Energy and Geology (DGEG) less burdensome and more reproducible: every request is rate-limited and logged.*
 
 [![CI](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/dgeg-fuel-api/actions/workflows/docs.yml/badge.svg)](https://hmorao95.github.io/dgeg-fuel-api/)
 [![PyPI](https://img.shields.io/pypi/v/dgeg-fuel-api.svg)](https://pypi.org/project/dgeg-fuel-api/)
+[![Downloads](https://static.pepy.tech/badge/dgeg-fuel-api/month)](https://pepy.tech/projects/dgeg-fuel-api)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/dgeg-fuel-api)](https://github.com/hmorao95/dgeg-fuel-api/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
