@@ -41,7 +41,7 @@ Layout:
   (https://hmorao95.github.io/dgeg-fuel-api/). Keep the usage page in step with the README.
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-required from PyPI (`>=0.9,<0.10`) in `pyproject.toml`: the package logger, CLI
+required from PyPI (`>=0.10,<0.11`) in `pyproject.toml`: the package logger, CLI
 logging, the `main()` runner, `outputs/` routing, the tidy shape and polars
 conversion. Fix shared bugs there, release a version, then raise the
 requirement here. `DGEGFuel` subclasses `wrapkit.client.BaseClient`, which
