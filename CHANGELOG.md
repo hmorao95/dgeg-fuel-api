@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- `update_csv` runs on wrapkit's shared update, `update_frame`, instead of
+  this package's own merge. What it adds, keeps and returns is unchanged, but:
+  - the CSV is written through `wrapkit.io.write_frame` instead of
+    `DataFrame.to_csv`, so the same extract has the same bytes on every run
+    and operating system (`\n` line endings);
+  - the first run sorts the rows by the key with the time last, as later runs
+    already did (it used to keep the fetch order);
+  - a zero-byte file counts as a first run;
+  - a stored file with other columns (for example the other shape, tidy or
+    not) raises `wrapkit.incremental.SchemaChangeError`, a `ValueError`,
+    instead of the `ValueError` "holds a tidy extract"; the file is still left
+    untouched. `new_observations` keeps its message.
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a
   shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client

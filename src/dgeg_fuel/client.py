@@ -80,11 +80,10 @@ from dgeg_fuel.frames import (
 )
 from dgeg_fuel.incremental import (
     _UPDATABLE,  # For the updatable datasets
-    _key_as_text,  # For key columns in comparable form
     _key_columns,  # For the columns that identify a row
     _read_existing,  # For loading a prior extract
     _select_new,  # For picking new or revised rows
-    _sort_order,  # For the sort order of a rewritten CSV
+    _update_csv,  # For the update of a stored CSV
 )
 from dgeg_fuel.models import Station  # For the station record
 from dgeg_fuel.parsing import (
@@ -1242,10 +1241,13 @@ class DGEGFuel(BaseClient):
         """
         This method incrementally updates a CSV with new and revised rows.
 
-        The first run (file missing) writes the full extract. Later runs read
-        the file, fetch the dataset, upsert on the row key, overwrite revised
-        values, append new rows and keep the stored history the new pull no
-        longer covers. If nothing changed the file is left untouched.
+        The first run (file missing or empty) writes the full extract. Later
+        runs read the file, fetch the dataset, upsert on the row key, overwrite
+        revised values, append new rows and keep the stored history the new
+        pull no longer covers. If nothing changed the file is left untouched.
+        The update is wrapkit's ``update_frame``: rows are sorted by the key
+        with the time last, and the same extract has the same bytes on every
+        run.
 
         Keys: ``date`` and ``fuel`` for ``daily_averages`` (a daily time
         series); ``station_id``, ``fuel`` and ``updated_at`` for ``stations``
@@ -1253,9 +1255,10 @@ class DGEGFuel(BaseClient):
         the file grows into a log of price changes: a station's new price
         (with a new ``updated_at``) is appended next to the old one. In the
         tidy shape the keys are the dimension columns plus ``date``
-        (``variable`` too for daily averages). A CSV in the other shape (tidy
-        or not) than this run asks for raises :class:`ValueError` and is left
-        untouched.
+        (``variable`` too for daily averages). A CSV with other columns, such
+        as one in the other shape (tidy or not) than this run asks for, raises
+        ``wrapkit.incremental.SchemaChangeError`` (a :class:`ValueError`) and
+        is left untouched.
 
         Args:
             path (str | Path): The CSV to create or update in place.
@@ -1269,31 +1272,4 @@ class DGEGFuel(BaseClient):
             pd.DataFrame: The rows added or revised; empty when already up to
             date.
         """
-        path = Path(path)
-        fresh = self._fresh(dataset, kwargs)
-        if not path.exists():
-            fresh.to_csv(path, index=False)
-            _log.info("Created %s with %d rows", path, len(fresh))
-            return fresh
-        key = _key_columns(fresh)
-        existing = _read_existing(path, fresh, key)
-        changed = _select_new(fresh, existing, key)
-        if changed.empty:
-            _log.info("%s is already up to date", path)
-            return changed
-        # Upsert: the fresh row wins on a key collision (keep="last"), so
-        # revisions overwrite; stored rows the fresh pull lacks are kept.
-        combined = (
-            pd.concat([existing, _key_as_text(fresh, key)], ignore_index=True)
-            .drop_duplicates(subset=key, keep="last")
-            .sort_values(_sort_order(key), kind="stable")
-            .reset_index(drop=True)
-        )
-        combined.to_csv(path, index=False)
-        _log.info(
-            "Upserted %d new/revised rows into %s (%d rows total)",
-            len(changed),
-            path,
-            len(combined),
-        )
-        return changed
+        return _update_csv(Path(path), self._fresh(dataset, kwargs))
