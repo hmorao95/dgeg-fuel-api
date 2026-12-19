@@ -1,10 +1,11 @@
 """
 This module holds helpers for incremental updates of a stored extract; no HTTP.
 
-:meth:`dgeg_fuel.DGEGFuel.update_csv` and
-:meth:`dgeg_fuel.DGEGFuel.new_observations` use them to find the key columns
-of a dataset, read a stored CSV back with the right dtypes and pick the new
-and revised rows.
+:meth:`dgeg_fuel.DGEGFuel.new_observations` uses them to find the key
+columns of a dataset, read a stored CSV back with the right dtypes and pick
+the new and revised rows. :meth:`dgeg_fuel.DGEGFuel.update_csv` hands the
+update of a stored CSV to wrapkit's ``update_frame`` (:func:`_update_csv`),
+which also writes the file with reproducible bytes.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -13,8 +14,12 @@ from pathlib import Path  # For the type of a stored extract's path
 from typing import Any  # For loose series types
 
 import pandas as pd  # For the frames compared and merged
+from wrapkit.incremental import update_frame  # For the shared CSV update
+from wrapkit.log import package_logger  # For the package logger
 
 from dgeg_fuel.frames import _PMD_MEASURES  # For the daily-average measures
+
+_log = package_logger("dgeg_fuel")
 
 # Datasets with a time key, which update_csv / new_observations can upsert.
 _UPDATABLE = ("daily_averages", "stations", "station_prices")
@@ -206,3 +211,57 @@ def _select_new(
         for col in values:
             selected |= stored & ~_same(merged[col], merged[f"_prev_{col}"])
     return fresh[selected.to_numpy()].reset_index(drop=True)
+
+
+def _update_csv(path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
+    """
+    This function creates or upserts a CSV extract from a fresh pull with wrapkit's ``update_frame``.
+
+    A row is keyed by :func:`_key_columns` and revised when one of its value
+    or unit columns changed (station attributes never count). Rows are
+    sorted by the key with the time columns last, and the file is written
+    with the same bytes on every run. A stored file with other columns, such
+    as one in the other shape (tidy or not), raises
+    ``wrapkit.incremental.SchemaChangeError`` and is left untouched.
+
+    Args:
+        path (Path): The CSV to create or update.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Returns:
+        pd.DataFrame: The new or revised rows (all of ``fresh`` on the first
+        run); empty when the file was already up to date.
+    """
+    key = _key_columns(fresh)
+    times = [
+        c
+        for c in fresh.columns
+        if c in _TIME_COLUMNS or pd.api.types.is_datetime64_any_dtype(fresh[c])
+    ]
+    # Stored values get fresh's numeric dtypes back, as _read_existing does.
+    numbers = [
+        c
+        for c in fresh.columns
+        if c not in key and c not in times and pd.api.types.is_numeric_dtype(fresh[c])
+    ]
+    result = update_frame(
+        path,
+        fresh,
+        key,
+        _sort_order(key),
+        value_cols=[c for c in fresh.columns if c in _VALUE_COLUMNS],
+        number_cols=numbers,
+        date_cols=times,
+    )
+    if result.created:
+        _log.info("Created %s with %d rows", path, result.rows)
+    elif not result.written:
+        _log.info("%s is already up to date", path)
+    else:
+        _log.info(
+            "Upserted %d new/revised rows into %s (%d rows total)",
+            len(result.changes),
+            path,
+            result.rows,
+        )
+    return result.changes

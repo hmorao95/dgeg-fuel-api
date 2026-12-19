@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For reading the updated CSV files
 import pytest  # For parameters, approximations and raised errors
+from wrapkit.incremental import SchemaChangeError  # For the column-change error
 
 from dgeg_fuel import (
     frames,  # For the daily-average measures
@@ -117,8 +118,35 @@ def test_update_csv_refuses_the_other_shape(tmp_path: Path, tidy: bool) -> None:
     client.update_csv(csv, "daily_averages", tidy=tidy)
     before = csv.read_bytes()
     stored = "tidy" if tidy else "default"
-    with pytest.raises(ValueError, match=f"holds a {stored} extract"):
+    with pytest.raises(SchemaChangeError, match="do not have the columns"):
         client.update_csv(csv, "daily_averages", tidy=not tidy)
     with pytest.raises(ValueError, match=f"holds a {stored} extract"):
         client.new_observations(pd.read_csv(csv), tidy=not tidy)
     assert csv.read_bytes() == before
+
+
+def test_update_csv_writes_sorted_reproducible_bytes(tmp_path: Path) -> None:
+    """This function checks that the first run is sorted by key, with LF endings, and a rewrite gives the same bytes."""
+    csv = tmp_path / "pmd.csv"
+    rows = [
+        pmd_row("2026-10-24", "Gasóleo simples", "1,974"),
+        pmd_row("2026-10-23", "Gasóleo simples", "1,975"),
+    ]
+    client, _ = make_client(routes=pmd_routes({"1": rows}))
+    client.update_csv(csv, "daily_averages")
+    first = csv.read_bytes()
+    assert b"\r\n" not in first
+    assert pd.read_csv(csv)["date"].tolist() == ["2026-10-23", "2026-10-24"]
+    csv.unlink()
+    client.update_csv(csv, "daily_averages")
+    assert csv.read_bytes() == first
+
+
+def test_update_csv_empty_file_is_a_first_run(tmp_path: Path) -> None:
+    """This function checks that a zero-byte CSV is treated like a missing one."""
+    csv = tmp_path / "pmd.csv"
+    csv.write_bytes(b"")
+    day = [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]
+    client, _ = make_client(routes=pmd_routes({"1": day}))
+    assert len(client.update_csv(csv, "daily_averages")) == 1
+    assert len(pd.read_csv(csv)) == 1

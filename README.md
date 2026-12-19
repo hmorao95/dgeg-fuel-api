@@ -150,7 +150,10 @@ longer covers. They return only the new or revised rows, and leave the file
 untouched when nothing changed. Station prices are a live snapshot, so their
 file becomes a log of price changes. `new_observations` is the file-free
 version (a DataFrame or CSV path in, the missing rows out). Use the same shape
-(`tidy` or not) for a given file.
+(`tidy` or not) for a given file: a file with other columns raises
+`wrapkit.incremental.SchemaChangeError`. The update is wrapkit's
+`update_frame`, so the file is sorted by the key with the time last and the
+same extract has the same bytes on every run.
 
 ### Parquet
 

@@ -60,8 +60,10 @@ a session the client creates (`__init__` adds `Accept: application/json`);
 `DGEGError` for an HTTP error. `_request` keeps the envelope checks. There is
 no response cache (no `cache_dir` is passed to BaseClient).
 The writers (JSON keeps non-ASCII text, Excel keeps the default
-sheet name) and the incremental helpers (dtype restoration and the
+sheet name) and the `new_observations` helpers (dtype restoration and the
 station-price key) stay here, because their behaviour differs from wrapkit's.
+`update_csv` runs on wrapkit's `update_frame`, given this package's key,
+value columns and sort order.
 
 ## Setup
 
