@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Changed
 
+- The package is now published on PyPI and installs with
+  `pip install dgeg-fuel-api` (or `uv add dgeg-fuel-api`); earlier releases
+  were on GitHub only. The README, which is also the PyPI page, installs from
+  PyPI and links to the repository with absolute URLs.
 - Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `DGEGFuel` is built on wrapkit's `BaseClient` (`wrapkit.client`), which
@@ -289,7 +295,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
   GitHub Actions CI and publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.2...v0.3.3

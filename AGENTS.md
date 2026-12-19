@@ -211,9 +211,9 @@ versions in `uv.lock` if it moved them past those.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Releases are GitHub releases only: the package is not on PyPI, so a GitHub
-  release does **not** publish anywhere. `.github/workflows/publish.yml` runs
-  only by hand (`gh workflow run publish.yml --ref vX.Y.Z`), once a PyPI
-  Trusted Publisher and the `pypi` environment exist; run from a tag, it first
-  checks that the tag, `pyproject`, `CITATION` and `__version__` versions
-  agree.
+- The package is on PyPI (`pip install dgeg-fuel-api`, `uv add dgeg-fuel-api`)
+  from 0.5.0. Publishing a GitHub release (step 4) publishes it:
+  `.github/workflows/publish.yml` runs on the release, checks that the tag,
+  `pyproject`, `CITATION` and `__version__` versions agree, and uploads through
+  the PyPI Trusted Publisher and the `pypi` environment. It has no manual
+  trigger. The README is the PyPI page, so its links must be absolute URLs.
