@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots of the raw answers.
+
 ## [0.5.0] - 2026-12-18
 
 ### Changed
