@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- `tests/NOTICE.md` now says that commits from 2026-10-30 to 2026-12-05
+  (tags v0.1.0 to v0.3.4) held trimmed real DGEG answers, and credits DGEG
+  as their source.
+
 ## [0.5.0] - 2026-12-18
 
 ### Changed
