@@ -387,7 +387,7 @@ class DGEGFuel(BaseClient):
 
         Raises:
             DGEGError: For an HTTP error, once the retries are used up.
-        """  # ruff: ignore[docstring-extraneous-exception] - raised by _check
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _check
         return self._send(
             "GET",
             endpoint,
