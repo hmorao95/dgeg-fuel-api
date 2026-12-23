@@ -92,6 +92,7 @@ from dgeg_fuel.parsing import (
     _STATION_COLUMNS,  # For the station column names
     _as_list,  # For turning filter values into lists
     _is_error,  # For spotting an error envelope
+    _mask_placeholders,  # For the zeros sent for unpublished averages
     _normalise,  # For folding names before matching
     _parse_price,  # For parsing price text
     _price_column,  # For parsing price columns
@@ -989,8 +990,9 @@ class DGEGFuel(BaseClient):
             ``num_stations`` (int), ``mean_price``,
             ``mean_price_before_discount``, ``price_std``, ``min_price``,
             ``max_price`` and ``mean_price_4dp`` (floats, EUR per unit),
-            sorted by date and fuel (or the tidy shape). Empty when nothing is
-            published.
+            sorted by date and fuel (or the tidy shape). A figure DGEG did not
+            publish for a day, which the API sends as ``0,000 €``, is NaN.
+            Empty when nothing is published.
 
         Raises:
             ValueError: If ``start`` is after ``end`` or a date is malformed.
@@ -1046,6 +1048,7 @@ class DGEGFuel(BaseClient):
         frame["num_stations"] = num.astype("int64" if num.notna().all() else "Int64")
         for col in _PMD_PRICES:
             frame[col] = _price_column(frame[col])
+        frame = _mask_placeholders(frame)
         frame = frame.drop_duplicates(subset=["date", "fuel"])
         return frame.sort_values(["date", "fuel"]).reset_index(drop=True)
 

@@ -150,3 +150,30 @@ def test_update_csv_empty_file_is_a_first_run(tmp_path: Path) -> None:
     client, _ = make_client(routes=pmd_routes({"1": day}))
     assert len(client.update_csv(csv, "daily_averages")) == 1
     assert len(pd.read_csv(csv)) == 1
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_replaces_stored_zero_prices(tmp_path: Path, tidy: bool) -> None:
+    """This function checks that zeros stored by earlier versions become blanks once their day is fetched."""
+    csv = tmp_path / "pmd.csv"
+    fuel = "Gasóleo simples"
+    rows = [
+        pmd_row("2015-09-03", fuel, "1,100"),
+        pmd_row("2015-09-04", fuel, "0,000") | {"PrecoMedioC4": "0,0000 €"},
+    ]
+    client, _ = make_client(routes=pmd_routes({"1": rows}))
+    # What earlier versions wrote: every missing figure as 0.
+    column = "value" if tidy else "mean_price"
+    figures = [column] if tidy else [column, "mean_price_4dp"]
+    old = client.daily_averages(tidy=tidy)
+    old.fillna(dict.fromkeys(figures, 0)).to_csv(csv, index=False)
+    assert (pd.read_csv(csv)[column] == 0).any()
+    assert len(client.new_observations(csv, tidy=tidy)) == (2 if tidy else 1)
+    assert len(client.update_csv(csv, "daily_averages", tidy=tidy)) == (
+        2 if tidy else 1
+    )
+    stored = pd.read_csv(csv)
+    assert not (stored[column] == 0).any()
+    assert stored[column].isna().sum() == (2 if tidy else 1)
+    assert client.new_observations(csv, tidy=tidy).empty
+    assert client.update_csv(csv, "daily_averages", tidy=tidy).empty

@@ -191,6 +191,12 @@ full traceback goes to the log (visible with `--log-level debug`, always kept in
   zero stations until 2009-12-21. "Gasóleo simples" and "Gasolina simples 95"
   start in spring 2015, with full coverage from 2015-06-01. The latest day is
   normally yesterday.
+- **Missing figures.** On some days the API sends `0,000 €` for averages it does
+  not hold: for example the means of 4 to 22 September 2015, and the mean before
+  discounts, standard deviation, minimum and maximum of 19, 20, 22 and 23
+  December 2009. `daily_averages` returns them as missing. A standard deviation
+  of 0 next to a minimum and a maximum is real (every station charged the same)
+  and is kept.
 - **Units.** Most fuels are priced per litre. Compressed and liquefied natural
   gas are priced per kg or per m³; check `price_unit` or `unit`.
 - **Times.** `updated_at` is the station's last report, in Portuguese local time.
