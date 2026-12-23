@@ -36,6 +36,7 @@ from fakes import (
     formula_frame,  # For a frame with formula-like text
     make_client,  # For a client on the fake session
     ok,  # For the success envelope
+    pmd_routes,  # For routes that serve given PMD pages
     pmd_row,  # For one PMD row
 )
 
@@ -637,6 +638,36 @@ def test_daily_averages_defaults_and_empty() -> None:
     )
     assert span.days == 30
     assert not query["idsTiposComb"]
+
+
+def test_daily_averages_unpublished_figures_are_missing() -> None:
+    """This function checks that a price of zero is missing, and that a real zero deviation is kept."""
+    fuel = "Gasóleo simples"
+    zero = "0,000 €"
+    no_mean = pmd_row("2015-09-04", fuel, "0,000") | {"PrecoMedioC4": "0,0000 €"}
+    no_range = pmd_row("2015-09-05", fuel, "1,100") | dict.fromkeys(
+        ("PrecoMedioSDesc", "DescPadrao", "PrecoMin", "PrecoMax"), zero
+    )
+    one_price = pmd_row("2015-09-06", fuel, "1,100") | {
+        "DescPadrao": zero,
+        "PrecoMin": "1,100 €",
+        "PrecoMax": "1,100 €",
+    }
+    client, _ = make_client(routes=pmd_routes({"1": [no_mean, no_range, one_price]}))
+    frame = client.daily_averages()
+    missing = [
+        [c for c in frame.columns if frame[c].isna().iloc[day]] for day in range(3)
+    ]
+    assert missing == [
+        ["mean_price", "mean_price_4dp"],
+        ["mean_price_before_discount", "price_std", "min_price", "max_price"],
+        [],
+    ]
+    assert frame["price_std"].iloc[2] == 0
+    assert (frame["num_stations"] == 1500).all()
+    tidy = client.daily_averages(tidy=True)
+    assert tidy["value"].isna().sum() == 6
+    assert tidy.loc[tidy["value"] == 0, "variable"].tolist() == ["price_std"]
 
 
 def test_daily_averages_rejects_reversed_range() -> None:

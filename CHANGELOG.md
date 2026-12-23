@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   (tags v0.1.0 to v0.3.4) held trimmed real DGEG answers, and credits DGEG
   as their source.
 
+### Fixed
+
+- `daily_averages` returns averages DGEG did not publish as missing instead of
+  a price of 0. The API sends `0,000 €` for them, for example for the mean
+  price of every fuel from 4 to 22 September 2015 and for the minimum and
+  maximum on days in December 2009, which pulled down any average over those
+  days. A standard deviation of 0 is kept where the day has a minimum or a
+  maximum. Files made by `update_csv` keep their old zeros until the dates are
+  fetched again, and a default run fetches only the last 30 days: run
+  `update_csv` once with the file's usual arguments and `start` at its first
+  date.
+
 ## [0.5.0] - 2026-12-18
 
 ### Changed

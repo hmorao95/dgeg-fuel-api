@@ -129,6 +129,32 @@ def _price_column(series: pd.Series[Any]) -> pd.Series[float]:
     return pd.to_numeric(series.map(lambda v: _parse_price(v)[0]), errors="coerce")
 
 
+def _mask_placeholders(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    This function turns the zeros the API sends for unpublished averages into missing values.
+
+    On some days (such as 4 to 22 September 2015) a mean, minimum or maximum
+    is ``"0,000 €"`` although other figures are there. No fuel has a price of
+    zero, so those are missing. A standard deviation of zero is a real value
+    when every station charges the same; it is missing only where the minimum
+    and the maximum are missing too.
+
+    Args:
+        frame (pd.DataFrame): Daily averages with the :data:`_PMD_PRICES`
+            columns parsed to floats.
+
+    Returns:
+        pd.DataFrame: A copy with NaN in place of the placeholders.
+    """
+    out = frame.copy()
+    for col in _PMD_PRICES:
+        if col != "price_std":
+            out[col] = out[col].mask(out[col] == 0)
+    no_range = out["min_price"].isna() & out["max_price"].isna()
+    out["price_std"] = out["price_std"].mask((out["price_std"] == 0) & no_range)
+    return out
+
+
 def _as_list(values: object) -> list[object]:
     """
     This function turns a scalar, a comma-separated string or an iterable into a flat list.
