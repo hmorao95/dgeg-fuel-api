@@ -327,7 +327,7 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 If you use this package, please cite it (see [CITATION.cff](https://github.com/hmorao95/dgeg-fuel-api/blob/main/CITATION.cff)):
 
-> Morão, H. (2026). *dgeg-fuel-api* (version 0.5.0). https://github.com/hmorao95/dgeg-fuel-api
+> Morão, H. (2026). *dgeg-fuel-api* (version 0.6.0). https://github.com/hmorao95/dgeg-fuel-api
 
 ## Data and terms
 
