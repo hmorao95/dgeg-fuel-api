@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- The documentation called `price_std` the standard deviation and a value of 0 real.
+  All releases up to 0.6.0 say so. It fits DGEG's figures up to 27 September 2021.
+  From 28 September 2021, the same day for all 14 fuels, it does not: for example
+  the figure is above 0 on days with a single station. DGEG does not explain the
+  field (`DescPadrao`). The column keeps its name and its figures, and the
+  documentation now gives both periods. Do not use it as a measure of price
+  dispersion from 28 September 2021 on, and check any analysis that did.
+- The documentation called `mean_price` the mean across stations, and `min_price` and
+  `max_price` the minimum and the maximum. It now says that
+  - `mean_price` is weighted by the quantities sold and after discounts, as the portal
+    states, and so can lie below `min_price`;
+  - up to 27 September 2021 `min_price` and `max_price` are computed limits, the mean
+    before discounts minus and plus four times `price_std`. A series of the price
+    range breaks on 28 September 2021.
+
 ## [0.6.0] - 2026-12-24
 
 ### Changed

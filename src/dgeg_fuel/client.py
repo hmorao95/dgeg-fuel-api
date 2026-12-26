@@ -959,13 +959,25 @@ class DGEGFuel(BaseClient):
         """
         This method downloads the daily national average prices (``PMD``).
 
-        DGEG publishes, for each day and fuel, the mean price across reporting
-        stations, the mean before discounts, the standard deviation, the
-        minimum and maximum and the number of stations. The history starts on
-        2008-11-18 for the "especial" fuels (with ``num_stations`` 0 until
-        2009-12-21); "Gasóleo simples" and "Gasolina simples 95" start in
-        spring 2015, with full coverage from 2015-06-01. The latest day is
-        usually yesterday.
+        DGEG publishes, for each day and fuel, the mean price, the mean before
+        discounts, a minimum and a maximum, the number of stations and a figure
+        named ``DescPadrao``. The history starts on 2008-11-18 for the
+        "especial" fuels (with ``num_stations`` 0 until 2009-12-21); "Gasóleo
+        simples" and "Gasolina simples 95" start in spring 2015, with full
+        coverage from 2015-06-01. The latest day is usually yesterday.
+
+        ``mean_price`` is not a plain mean over stations: the portal says that
+        it is weighted by the quantities sold in the last known period and
+        includes discounts such as fleet cards. The minimum and the maximum
+        leave discounts out, so ``mean_price`` can lie below ``min_price``.
+
+        Three columns change their meaning on 28 September 2021. Up to the day
+        before, ``price_std`` behaves like a standard deviation of the prices,
+        and ``min_price`` and ``max_price`` are the mean before discounts minus
+        and plus four times that figure (computed limits, not the prices of any
+        station). From that day on ``price_std`` is not a standard deviation of
+        the station prices, despite its name. It holds DGEG's ``DescPadrao``,
+        which DGEG does not explain.
 
         The endpoint pages by date: a page of N holds N dates for every fuel
         asked for. Pages are fetched until one holds fewer than N dates or the

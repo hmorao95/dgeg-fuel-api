@@ -264,6 +264,10 @@ class _Cli:
         """
         This method downloads daily national average prices.
 
+        The mean is weighted by the quantities sold and after discounts. The
+        minimum, the maximum and ``price_std`` change their meaning on 28
+        September 2021 (see the notes on the data in the README).
+
         Args:
             fuels (Any): Fuel ids or names, comma-separated; all if omitted.
             start (str | None): First day, ``YYYY-MM-DD`` (default: 30 days ago).
