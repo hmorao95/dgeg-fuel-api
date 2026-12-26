@@ -39,10 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   reported the unknown option. With another dataset these options are an error, and
   nothing is written. A misspelt option is still reported only after the command has
   run.
-- **Files to correct:** files of station prices that such a command updated. Delete
-  the rows of the stations you did not ask for. The columns `brand`,
-  `station_type`, `district` and `municipality` show them. A tidy file has only
-  `station_id`; compare it with the ids that `stations` returns for your filter.
+- **Files to correct:** files of station prices that such a command, or one with
+  `--dataset stations --station-id`, updated. Delete the rows of the stations you did
+  not ask for. The columns `station_id`, `brand`, `station_type`, `district` and
+  `municipality` show them. A tidy file has only `station_id`; compare it with the ids
+  that `stations` returns for your filter.
 - An empty filter, such as `fuels=[]` or `municipalities=""`, returned every fuel or
   the whole country. It raises a `ValueError` now; `None` still means no filter. So
   does an option without a value on the command line (`--municipalities` alone), which
