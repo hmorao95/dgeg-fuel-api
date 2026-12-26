@@ -225,9 +225,9 @@ full traceback goes to the log (visible with `--log-level debug`, always kept in
     They are computed limits, not the lowest and highest price of a station.
   - From 28 September 2021 that relation is gone, and `price_std` is not a standard
     deviation of the station prices, despite its name. It is above 0 on days with a
-    single station, 0.080 for Biodiesel B15 on every day from September 2025 to
-    December 2026, and 0 for heating oil although the minimum and the maximum
-    differ. Do not use it as a measure of dispersion from that day on.
+    single station. From September 2025 to December 2026 it is 0.080 for Biodiesel
+    B15 on every day published, and 0 for heating oil although the minimum and the
+    maximum differ. Do not use it as a measure of dispersion from that day on.
 
   The column holds DGEG's `DescPadrao` as published. DGEG does not say what the
   figure is; the name `price_std` is this package's. The dates rest on DGEG's
