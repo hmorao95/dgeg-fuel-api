@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   always asked for the last 30 days. They now start 30 days before the last stored
   day.
 - A fuel added to an existing file got the last 30 days only. It is now fetched from
-  the file's first day.
+  the file's first day. A fuel left out of recent runs is completed from the day
+  after its last one.
 - **Files to complete:** files of daily averages that all releases up to 0.6.0
   updated without `start`, after a pause of more than 31 days or with a fuel added
   later. They lack days in the middle, or a fuel begins later than the others. An

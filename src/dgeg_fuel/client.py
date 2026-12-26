@@ -1294,10 +1294,11 @@ class DGEGFuel(BaseClient):
                 )
             return fresh
         if ids is not None and len(ids) > len(names):
-            # A fuel with no recent row may still have earlier ones.
+            # A fuel with no recent row may still have earlier ones: for one that
+            # DGEG stopped publishing, only the days after its last stored one
+            # are asked for.
             catalogue = self.fuel_types()
-            asked = catalogue.loc[catalogue["id"].isin(ids), "name"]
-            names |= {str(fuel) for fuel in asked if fuel not in spans}
+            names |= set(catalogue.loc[catalogue["id"].isin(ids), "name"])
         return self._complete(fresh, _gaps(names, spans, start), options)
 
     def _complete(

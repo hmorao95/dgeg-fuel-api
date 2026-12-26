@@ -323,16 +323,29 @@ def test_update_csv_fuel_left_behind(tmp_path: Path) -> None:
 
 
 def test_update_csv_added_fuel_that_ended(tmp_path: Path) -> None:
-    """This function checks that an added fuel with no recent rows still gets its history, and is then left alone."""
+    """This function checks that an added fuel with no recent rows gets its history once."""
     csv = tmp_path / "pmd.csv"
     client, session = _daily_client(ended={PETROL: _ago(150)})
     client.update_csv(csv, "daily_averages", fuels=2101, start=_ago(200))
     client.update_csv(csv, "daily_averages", fuels=[2101, 3201])
     assert _days(csv, PETROL) == _every_day(200, 150)
-    # A fuel DGEG no longer publishes does not make every later run a long one.
+    # A later run asks only for the days after the last one, not for its history.
     session.calls.clear()
     assert client.update_csv(csv, "daily_averages", fuels=[2101, 3201]).empty
-    assert _asked(session) == [("2101,3201", _ago(31), TODAY)]
+    assert _asked(session) == [
+        ("2101,3201", _ago(31), TODAY),
+        ("3201", _ago(149), _ago(32)),
+    ]
+
+
+def test_update_csv_fuel_left_behind_that_ended(tmp_path: Path) -> None:
+    """This function checks that a fuel left out of recent updates is completed though it has no recent row."""
+    csv = tmp_path / "pmd.csv"
+    client, _ = _daily_client(ended={PETROL: _ago(60)})
+    client.update_csv(csv, "daily_averages", start=_ago(200), end=_ago(100))
+    client.update_csv(csv, "daily_averages", fuels=2101, start=_ago(99))
+    client.update_csv(csv, "daily_averages", fuels=[2101, 3201])
+    assert _days(csv, PETROL) == _every_day(200, 60)
 
 
 def test_update_csv_keeps_to_the_first_day_of_the_file(tmp_path: Path) -> None:
