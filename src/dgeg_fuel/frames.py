@@ -140,7 +140,9 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
     A write that fails halfway (a full disk, a value the format refuses) so
     leaves an earlier file of that name as it was. The temporary file lies in
     a folder of its own next to ``path`` and has the same name, from which
-    pandas infers a compression.
+    pandas infers a compression. A device or a pipe, such as ``/dev/stdout``, is
+    written directly, and a link stays a link: the file it points to is
+    replaced.
 
     Args:
         path (Path): The destination.
@@ -151,15 +153,19 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
         OSError: If the folder of ``path`` does not exist, with the message
             pandas gives for it.
     """
+    if path.exists() and not path.is_file():
+        write(path)
+        return
     if not path.parent.is_dir():
         msg = f"Cannot save file into a non-existent directory: '{path.parent}'"
         raise OSError(msg)
+    target = path.resolve()
     with tempfile.TemporaryDirectory(
-        prefix=".dgeg-fuel-", dir=path.parent, ignore_cleanup_errors=True
+        prefix=".dgeg-fuel-", dir=target.parent, ignore_cleanup_errors=True
     ) as folder:
         part = Path(folder) / path.name
         write(part)
-        part.replace(path)
+        part.replace(target)
 
 
 def _write_excel(frame: pd.DataFrame, path: Path) -> None:

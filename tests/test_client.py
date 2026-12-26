@@ -4,7 +4,9 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For date bounds
 import logging  # For the log levels caplog captures
+import os  # For the null device
 import time  # For patching out sleeps
+from pathlib import Path  # For the output paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     cast,  # For typing the fakes as real objects
@@ -47,7 +49,6 @@ from fakes import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable  # For the type of the route handlers
-    from pathlib import Path  # For the output paths
 
 
 # --------------------------------------------------------------------------- #
@@ -800,6 +801,27 @@ def test_failed_write_keeps_the_earlier_file(
         write(path, "districts")
     assert path.read_bytes() == before
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_export_to_a_device() -> None:
+    """This function checks that a device, which no file can replace, is written directly."""
+    client, _ = make_client()
+    for write in (client.to_csv, client.to_json):
+        assert write(os.devnull, "districts") == Path(os.devnull)
+
+
+def test_export_through_a_link(tmp_path: Path) -> None:
+    """This function checks that a link to a file stays a link, and that the file gets the new content."""
+    target, link = tmp_path / "data", tmp_path / "d.csv"
+    target.write_text("old", encoding="utf-8")
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this account may not create links")
+    client, _ = make_client()
+    client.to_csv(link, "districts")
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8").startswith("id,name")
 
 
 def test_refused_excel_value_keeps_the_earlier_file(
