@@ -159,6 +159,9 @@ The days asked for of the daily averages, without `start`:
 A `start` you give is kept to. If it leaves such days out, a warning names the
 fuels and the `start` that completes them.
 
+The file does not record the filters of `stations`. Give the same ones at every
+run: a run with other filters, or none, adds the stations it finds to the file.
+
 The first run writes everything it fetched; later runs upsert on the row key
 (`date` and `fuel` for daily averages; `station_id`, `fuel` and `updated_at`
 for station prices; the dimension columns plus `date` in the tidy shape),

@@ -317,20 +317,22 @@ class _Cli:
             end (str | None): Last day for ``daily_averages``.
             tidy (bool): Keep the file in the shared tidy shape.
             station_id (int | None): The station, for ``station_prices``
-                (required there).
+                (required there, an error elsewhere).
             brand (str | None): For ``stations``: brand id or name.
             station_type (str | None): For ``stations``: station-type id or
                 name.
             district (str | None): For ``stations``: district id or name.
             municipalities (Any): For ``stations``: municipality ids or names,
-                comma-separated.
+                comma-separated. The file does not record the filters, so give
+                the same ones at every run.
 
         Returns:
             str: A status line with the number of rows added or revised.
 
         Raises:
             ValueError: For ``station_prices`` without ``--station-id``, and
-                for a filter of ``stations`` with another dataset.
+                for ``--station-id`` or a filter of ``stations`` with another
+                dataset.
         """
         kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
         name = dataset.replace("-", "_")
@@ -344,6 +346,9 @@ class _Cli:
         if given and name != "stations":
             flag = given[0].replace("_", "-")
             msg = f"--{flag} is an option of stations, not {dataset}"
+            raise ValueError(msg)
+        if station_id is not None and name != "station_prices":
+            msg = f"--station-id is an option of station_prices, not {dataset}"
             raise ValueError(msg)
         if name == "stations":
             kwargs |= filters

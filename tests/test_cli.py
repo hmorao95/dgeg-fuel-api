@@ -302,6 +302,17 @@ def test_cli_update_csv_refuses_a_filter_of_another_dataset(
     assert not (tmp_path / "outputs" / "p.csv").exists()
 
 
+@pytest.mark.parametrize("dataset", ["daily_averages", "stations"])
+def test_cli_update_csv_refuses_a_station_id_of_another_dataset(
+    cli: dgeg_cli._Cli, tmp_path: Path, dataset: str
+) -> None:
+    """This function checks that --station-id is refused where it would be ignored, before a file is written."""
+    command = ["update-csv", "p.csv", "--dataset", dataset, "--station-id", "10001"]
+    with pytest.raises(ValueError, match="--station-id is an option of station_prices"):
+        fire.Fire(cli, command=command)
+    assert not (tmp_path / "outputs" / "p.csv").exists()
+
+
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
     """This function checks that piped standard streams are switched to UTF-8."""
 

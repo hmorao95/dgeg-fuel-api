@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - Without `start`, `update_csv` no longer adds days before the file's first day.
+- `dgeg-fuel update-csv` no longer takes `-d` for `--dataset`, as `--district` begins
+  with the same letter. The command stops before it fetches anything; write
+  `--dataset`.
+- `dgeg-fuel update-csv` refuses `--station-id` with a dataset other than
+  `station_prices`. With `--dataset stations` it was ignored, and every station of
+  the country was written.
 
 ### Fixed
 
@@ -22,22 +28,26 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   after its last one.
 - **Files to complete:** files of daily averages that all releases up to 0.6.0
   updated without `start`, after a pause of more than 31 days or with a fuel added
-  later. They lack days in the middle, or a fuel begins later than the others. An
-  ordinary run does not fill such holes. Run `update_csv` once with the file's usual
-  arguments and `start` at its first day; nothing has to be deleted. Some fuels do
-  begin later (the "simples" fuels in 2015) or have days DGEG does not publish
-  (Biodiesel B15).
+  later. Look, fuel by fuel, for two dates in a row more than one day apart, or for
+  a first date later than the file's. Some fuels do begin later (the "simples"
+  fuels in 2015) or have days DGEG does not publish (Biodiesel B15). An ordinary run
+  does not fill such holes. Run `update_csv` once with the file's usual arguments and
+  `start` at its first day; nothing has to be deleted.
 - `dgeg-fuel update-csv --dataset stations` takes `--brand`, `--station-type`,
   `--district` and `--municipalities`, as `update_csv` does in Python. Up to 0.6.0
   such a command wrote every station of the country into the file and only then
-  reported the unknown option. In a file updated that way, delete the rows of the
-  stations you did not ask for. With another dataset these options are an error, and
+  reported the unknown option. With another dataset these options are an error, and
   nothing is written. A misspelt option is still reported only after the command has
   run.
+- **Files to correct:** files of station prices that such a command updated. Delete
+  the rows of the stations you did not ask for. The columns `brand`,
+  `station_type`, `district` and `municipality` show them. A tidy file has only
+  `station_id`; compare it with the ids that `stations` returns for your filter.
 - An empty filter, such as `fuels=[]` or `municipalities=""`, returned every fuel or
   the whole country. It raises a `ValueError` now; `None` still means no filter. So
   does an option without a value on the command line (`--municipalities` alone), which
-  was taken for id 1.
+  was taken for id 1. A file written with an empty filter holds more fuels or stations
+  than were asked for; delete their rows.
 - Ids and names in a pandas Series or Index, a NumPy array, a generator or the keys of
   a dict are accepted. They raised "Unknown fuel".
 - `to_csv`, `to_excel`, `to_parquet` and `to_json` (and `--out`) wrote straight to the

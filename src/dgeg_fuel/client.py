@@ -1410,6 +1410,10 @@ class DGEGFuel(BaseClient):
         own. A ``start`` that is given is kept to; if it leaves such days out,
         a warning names the fuels.
 
+        The file does not record the filters of ``stations``. Give the same
+        ones at every run: a run with other filters, or none, adds the
+        stations it finds to the file.
+
         Keys: ``date`` and ``fuel`` for ``daily_averages`` (a daily time
         series); ``station_id``, ``fuel`` and ``updated_at`` for ``stations``
         and ``station_prices``. Station prices are a live snapshot, so for them

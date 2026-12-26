@@ -95,6 +95,18 @@ def test_update_csv_stations_logs_price_changes(tmp_path: Path) -> None:
     )
 
 
+def test_update_csv_adds_the_stations_of_another_filter(tmp_path: Path) -> None:
+    """This function checks that a run without the filter of the earlier runs adds the other stations and keeps the stored ones."""
+    csv = tmp_path / "prices.csv"
+    client, _ = make_client()
+    client.update_csv(csv, "stations", fuels=2101)
+    before = pd.read_csv(csv)
+    assert len(client.update_csv(csv, "stations")) == 2
+    stored = pd.read_csv(csv)
+    assert len(stored) == 3
+    assert stored[stored["fuel"] == DIESEL].reset_index(drop=True).equals(before)
+
+
 def test_new_observations_frame_path_and_revisions(tmp_path: Path) -> None:
     """This function checks that new_observations works on frames and paths; revisions are optional."""
     routes = pmd_routes({"1": [pmd_row("2026-10-23", "Gasóleo simples", "1,975")]})
