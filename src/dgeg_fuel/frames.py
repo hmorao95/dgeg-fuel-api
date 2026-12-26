@@ -8,8 +8,9 @@ and ``as_polars=True`` converts a result to polars.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
-import tempfile  # For writing a file before it takes its final name
-from pathlib import Path  # For the output paths
+import os  # For telling Windows apart when a folder is made
+import secrets  # For a folder name that is not in use
+import shutil  # For removing that folder
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For loose series types
@@ -27,6 +28,7 @@ from dgeg_fuel.parsing import _PMD_PRICES  # For the PMD price columns
 
 if TYPE_CHECKING:
     from collections.abc import Callable  # For the type of a writing function
+    from pathlib import Path  # For the output paths
 
     # polars is an optional extra; only its type is needed at check time.
     import polars as pl  # For the polars return types
@@ -144,6 +146,11 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
     written directly, and a link stays a link: the file it points to is
     replaced.
 
+    The folder is not made with ``tempfile``. On Windows, from Python 3.12.4
+    on, such a folder is private, and a file moved out of it stays closed to
+    other accounts; where new files are refused, ``tempfile`` tries one name
+    after the other there without end.
+
     Args:
         path (Path): The destination.
         write (Callable[[Path], object]): Writes the file to the path it is
@@ -151,7 +158,7 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
 
     Raises:
         OSError: If the folder of ``path`` does not exist, with the message
-            pandas gives for it.
+            pandas gives for it, or if it refuses new files.
     """
     if path.exists() and not path.is_file():
         write(path)
@@ -160,12 +167,15 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
         msg = f"Cannot save file into a non-existent directory: '{path.parent}'"
         raise OSError(msg)
     target = path.resolve()
-    with tempfile.TemporaryDirectory(
-        prefix=".dgeg-fuel-", dir=target.parent, ignore_cleanup_errors=True
-    ) as folder:
-        part = Path(folder) / path.name
+    folder = target.with_name(f".dgeg-fuel-{secrets.token_hex(8)}")
+    # On Windows the mode 0o700 would make the folder private, as tempfile does.
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        part = folder / path.name
         write(part)
         part.replace(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _write_excel(frame: pd.DataFrame, path: Path) -> None:

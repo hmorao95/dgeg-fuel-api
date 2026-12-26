@@ -3,8 +3,10 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For date bounds
+import errno  # For the error of a refused folder
 import logging  # For the log levels caplog captures
-import os  # For the null device
+import os  # For the null device and the operating system
+import subprocess  # For asking Windows who may open a file  # ruff: ignore[suspicious-subprocess-import] - runs icacls
 import time  # For patching out sleeps
 from pathlib import Path  # For the output paths
 from typing import (
@@ -800,6 +802,55 @@ def test_failed_write_keeps_the_earlier_file(
     with pytest.raises(OSError, match="No space left"):
         write(path, "districts")
     assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="icacls is a Windows program")
+def test_export_has_the_access_rights_of_its_folder(tmp_path: Path) -> None:
+    """This function checks that on Windows whoever may open a file written directly in a folder may open an export there."""
+    # pytest's own folder is private, so the group Users is let into one inside it.
+    folder = tmp_path / "shared"
+    folder.mkdir()
+
+    def icacls(name: str, *change: str) -> list[bytes]:
+        """This function returns the rights that Windows lists for a file, without its name."""
+        program = Path(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+        listed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - a fixed Windows program
+            [program, name, *change], cwd=folder, capture_output=True, check=True
+        )
+        return listed.stdout.split()[1:]
+
+    icacls(".", "/grant", "*S-1-5-32-545:(OI)(CI)(RX)")
+    direct, new = folder / "direct.csv", folder / "new.csv"
+    direct.write_text("old", encoding="utf-8")
+    rights = icacls(direct.name)
+    assert any(right.endswith(b":(I)(RX)") for right in rights)
+    client, _ = make_client()
+    for path in (new, direct):
+        client.to_csv(path, "districts")
+        assert path.read_text(encoding="utf-8").startswith("id,name")
+        assert icacls(path.name) == rights
+
+
+def test_export_where_new_files_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that a refused folder raises at once and leaves the earlier file, and nothing else."""
+    path = tmp_path / "d.csv"
+    path.write_bytes(b"the earlier file")
+    asked: list[object] = []
+
+    def refuse(folder: object, *_args: object, **_kwargs: object) -> None:
+        """This function refuses a folder, and fails the test when a second name is tried."""
+        asked.append(folder)
+        assert len(asked) == 1, "a second name was tried"
+        raise PermissionError(errno.EACCES, "Access is denied", str(folder))
+
+    client, _ = make_client()
+    monkeypatch.setattr(os, "mkdir", refuse)
+    with pytest.raises(PermissionError, match="Access is denied"):
+        client.to_csv(path, "districts")
+    assert path.read_bytes() == b"the earlier file"
     assert list(tmp_path.iterdir()) == [path]
 
 
