@@ -177,7 +177,8 @@ def _as_list(values: object) -> list[object]:
         return []
     if isinstance(values, str):
         return [v.strip() for v in values.split(",") if v.strip()]
-    if isinstance(values, Iterable):
+    # Bytes would fall apart into numbers, and so into ids.
+    if isinstance(values, Iterable) and not isinstance(values, bytes):
         return [item for v in values for item in _as_list(v)]
     return [values]
 
