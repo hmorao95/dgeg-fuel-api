@@ -13,6 +13,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import datetime as dt  # For default date ranges and date parsing
 import re  # For splitting price text into number and unit
 import unicodedata  # For stripping accents when matching names
+from collections.abc import Iterable  # For telling a collection from one value
 from typing import TYPE_CHECKING, Any  # For type-checking imports and loose series
 
 import pandas as pd  # For the price columns and boards
@@ -161,7 +162,9 @@ def _as_list(values: object) -> list[object]:
     This function turns a scalar, a comma-separated string or an iterable into a flat list.
 
     Fire hands ``--fuels 3201,2101`` over as a tuple and ``--fuels "Gasóleo
-    simples"`` as a string, so both shapes must be accepted.
+    simples"`` as a string, so both shapes must be accepted. In Python the
+    values may also come in a pandas Series or Index, a NumPy array, a set, a
+    generator or the keys of a dict.
 
     Args:
         values (object): ``None``, an int, a string (possibly comma-separated),
@@ -174,7 +177,7 @@ def _as_list(values: object) -> list[object]:
         return []
     if isinstance(values, str):
         return [v.strip() for v in values.split(",") if v.strip()]
-    if isinstance(values, (list, tuple, set, frozenset)):
+    if isinstance(values, Iterable):
         return [item for v in values for item in _as_list(v)]
     return [values]
 

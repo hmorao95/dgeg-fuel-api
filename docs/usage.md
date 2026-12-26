@@ -39,7 +39,9 @@ pmd.pivot(index="date", columns="fuel", values="mean_price")
 ```
 
 Every filter accepts names as well as ids (`fuels=["Gasóleo simples"]`,
-`municipalities="Oeiras"`), matched without regard to case or accents.
+`municipalities="Oeiras"`), matched without regard to case or accents. `fuels` and
+`municipalities` take a list, a pandas Series or a NumPy array. An empty one is an
+error; leave the filter out for everything.
 {py:meth}`~dgeg_fuel.DGEGFuel.stations` pages through every match, and
 {py:meth}`~dgeg_fuel.DGEGFuel.station` returns a {py:class}`~dgeg_fuel.Station`.
 

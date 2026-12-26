@@ -51,6 +51,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import datetime as dt  # For default date ranges and date parsing
 import importlib.metadata  # For the package version in the User-Agent
 import json  # For the in-memory catalogue memo key
+import numbers  # For accepting NumPy integers as ids
 from pathlib import Path  # For the output file paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
@@ -637,15 +638,28 @@ class DGEGFuel(BaseClient):
                 instead (e.g. one district's municipalities).
 
         Returns:
-            list[int]: The ids, in input order, without duplicates.
+            list[int]: The ids, in input order, without duplicates; empty only
+            for ``None``.
 
         Raises:
-            ValueError: If a name matches nothing in the catalogue.
+            ValueError: If a name matches nothing in the catalogue, if the
+                selection is empty (the API would read that as no filter and
+                send everything), or for ``True``, which the command line
+                passes for an option without a value.
         """
         ids: list[int] = []
         folded: pd.Series[str] | None = None
-        for value in _as_list(values):
-            if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+        chosen = _as_list(values)
+        if values is not None and not chosen:
+            msg = f"An empty {kind} filter selects nothing; leave it out to get everything"
+            raise ValueError(msg)
+        for value in chosen:
+            if isinstance(value, bool):
+                msg = f"Expected a {kind} id or name, got {value}"
+                raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - bad input is a ValueError here
+            if isinstance(value, numbers.Integral) or (
+                isinstance(value, str) and value.isdigit()
+            ):
                 ids.append(int(value))
                 continue
             if catalogue is None:
@@ -735,6 +749,8 @@ class DGEGFuel(BaseClient):
         Args:
             fuels (object): Fuel ids or names (``3201``, ``"Gasóleo simples"``,
                 ``[3201, 2101]`` or ``"3201,2101"``); ``None`` for all fuels.
+                An empty list or text is an error, here and in the other
+                filters.
             brand (int | str | None): One brand id or name, e.g. ``"GALP"``.
             station_type (int | str | None): One station-type id or name.
             district (int | str | None): One district id or name.
@@ -988,7 +1004,8 @@ class DGEGFuel(BaseClient):
         API reports nothing found.
 
         Args:
-            fuels (object): Fuel ids or names; ``None`` for every fuel.
+            fuels (object): Fuel ids or names; ``None`` for every fuel. An
+                empty list or text is an error.
             start (str | dt.date | None): First day, ``YYYY-MM-DD``. Defaults to
                 30 days before ``end``.
             end (str | dt.date | None): Last day, ``YYYY-MM-DD``. Defaults to

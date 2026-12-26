@@ -42,7 +42,9 @@ handles those details:
 - Downloads daily national averages over any date range, with every price field
   as a float and the station count as an integer.
 - Accepts names as well as ids in every filter (`fuels=["Gasóleo simples"]`,
-  `municipalities="Oeiras"`), matched without regard to case or accents.
+  `municipalities="Oeiras"`), matched without regard to case or accents. A list,
+  a pandas Series or a NumPy array will do. An empty one is an error; leave the
+  filter out for everything.
 - Exports to CSV, Excel, Parquet or JSON, from Python or the command line.
 - Keeps to one request per second and retries rate-limit and server errors
   (see [Request limits](#request-limits)). Nothing is cached: every call goes

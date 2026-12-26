@@ -276,9 +276,9 @@ def test_update_csv_added_fuel_starts_with_the_file(tmp_path: Path, tidy: bool) 
     client, session = _daily_client()
     client.update_csv(csv, "daily_averages", fuels=2101, start=_ago(200), tidy=tidy)
     session.calls.clear()
-    changed = client.update_csv(
-        csv, "daily_averages", fuels=[DIESEL, PETROL], tidy=tidy
-    )
+    # An iterator can be read only once; the update needs the fuels twice.
+    fuels = iter([DIESEL, PETROL])
+    changed = client.update_csv(csv, "daily_averages", fuels=fuels, tidy=tidy)
     assert _asked(session) == [
         ("2101,3201", _ago(31), TODAY),
         ("3201", _ago(200), _ago(32)),

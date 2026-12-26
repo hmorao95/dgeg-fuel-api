@@ -10,6 +10,7 @@ from typing import (
     cast,  # For typing the fakes as real objects
 )
 
+import numpy as np  # For ids held in NumPy arrays
 import pandas as pd  # For timestamps and dtype checks
 import pytest  # For fixtures, parameters, patches and raised errors
 import requests  # For the session type in casts
@@ -464,6 +465,73 @@ def test_resolve_unknown_name_raises() -> None:
         match=r"Unknown fuel 'Hidrogénio'\. Known names include: .*Gasóleo simples",
     ):
         client._resolve("Hidrogénio", "fuel")
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        pd.Series([3201, 2101]),
+        pd.Index([3201, 2101]),
+        np.array([3201, 2101]),
+        [np.int64(3201), np.int64(2101)],
+        dict.fromkeys([3201, 2101]).keys(),
+        pd.Series(["Gasolina simples 95", "Gasóleo simples"]),
+    ],
+    ids=["Series", "Index", "array", "numpy integers", "dict keys", "names"],
+)
+def test_resolve_takes_any_collection(ids: object) -> None:
+    """This function checks that pandas, NumPy and other collections count as a list of ids or names."""
+    client, _ = make_client()
+    assert client._resolve(ids, "fuel") == [3201, 2101]
+    assert client._resolve((i for i in [ids]), "fuel") == [3201, 2101]
+
+
+@pytest.mark.parametrize(
+    "nothing",
+    [[], (), set(), "", " ", ",", pd.Series(dtype="int64"), np.array([]), iter(())],
+    ids=[
+        "list",
+        "tuple",
+        "set",
+        "text",
+        "blank",
+        "comma",
+        "Series",
+        "array",
+        "iterator",
+    ],
+)
+def test_empty_selection_is_an_error(nothing: object) -> None:
+    """This function checks that an empty selection does not mean everything, and that no data are asked for."""
+    client, session = make_client()
+    for call in (
+        lambda: client.daily_averages(fuels=nothing),
+        lambda: client.stations(municipalities=nothing),
+    ):
+        with pytest.raises(ValueError, match="selects nothing"):
+            call()
+    assert session.calls == []
+
+
+def test_empty_filter_of_one_value_is_an_error(tmp_path: Path) -> None:
+    """This function checks that a blank brand or district is refused too, and None still means no filter."""
+    client, session = make_client()
+    with pytest.raises(ValueError, match="empty brand"):
+        client.to_csv(tmp_path / "s.csv", "stations", brand="")
+    with pytest.raises(ValueError, match="empty district"):
+        client.municipalities("")
+    assert session.calls == []
+    assert len(client.stations(brand=None, municipalities=None)) == 3
+
+
+def test_option_without_a_value_is_an_error() -> None:
+    """This function checks that True, which the command line passes for a bare --fuels, is not taken for id 1."""
+    client, session = make_client()
+    with pytest.raises(ValueError, match="got True"):
+        client.daily_averages(fuels=True)
+    with pytest.raises(ValueError, match="got True"):
+        client.stations(municipalities=True)
+    assert session.calls == []
 
 
 def test_resolve_one_rejects_several() -> None:

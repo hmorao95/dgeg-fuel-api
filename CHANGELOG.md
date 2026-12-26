@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   stations you did not ask for. With another dataset these options are an error, and
   nothing is written. A misspelt option is still reported only after the command has
   run.
+- An empty filter, such as `fuels=[]` or `municipalities=""`, returned every fuel or
+  the whole country. It raises a `ValueError` now; `None` still means no filter. So
+  does an option without a value on the command line (`--municipalities` alone), which
+  was taken for id 1.
+- Ids and names in a pandas Series or Index, a NumPy array, a generator or the keys of
+  a dict are accepted. They raised "Unknown fuel".
 - With `start`, `update_csv` and `new_observations` fetch what is asked for, as
   before, and log a warning that names the fuels for which it leaves days out.
 - The documentation said that the first run of `update_csv` writes the full extract.
