@@ -10,7 +10,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import os  # For telling Windows apart when a folder is made
 import secrets  # For a folder name that is not in use
-import shutil  # For removing that folder
+import shutil  # For the mode of a replaced file and removing that folder
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For loose series types
@@ -144,7 +144,8 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
     a folder of its own next to ``path`` and has the same name, from which
     pandas infers a compression. A device or a pipe, such as ``/dev/stdout``, is
     written directly, and a link stays a link: the file it points to is
-    replaced.
+    replaced. A file that is replaced keeps its mode, and one that is read-only
+    or locked is refused, as by a write in place.
 
     The folder is not made with ``tempfile``. On Windows, from Python 3.12.4
     on, such a folder is private, and a file moved out of it stays closed to
@@ -158,7 +159,8 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
 
     Raises:
         OSError: If the folder of ``path`` does not exist, with the message
-            pandas gives for it, or if it refuses new files.
+            pandas gives for it, or if it refuses new files. Also if ``path``
+            may not be written.
     """
     if path.exists() and not path.is_file():
         write(path)
@@ -167,12 +169,19 @@ def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
         msg = f"Cannot save file into a non-existent directory: '{path.parent}'"
         raise OSError(msg)
     target = path.resolve()
+    existed = target.exists()
+    if existed:
+        # A read-only or locked file is refused here, as by a write in place.
+        with target.open("ab"):
+            pass
     folder = target.with_name(f".dgeg-fuel-{secrets.token_hex(8)}")
     # On Windows the mode 0o700 would make the folder private, as tempfile does.
     folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     try:
         part = folder / path.name
         write(part)
+        if existed:
+            shutil.copymode(target, part)
         part.replace(target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

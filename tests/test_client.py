@@ -6,6 +6,7 @@ import datetime as dt  # For date bounds
 import errno  # For the error of a refused folder
 import logging  # For the log levels caplog captures
 import os  # For the null device and the operating system
+import stat  # For the mode of a file
 import subprocess  # For asking Windows who may open a file  # ruff: ignore[suspicious-subprocess-import] - runs icacls
 import time  # For patching out sleeps
 from pathlib import Path  # For the output paths
@@ -861,10 +862,14 @@ def test_export_to_a_device() -> None:
         assert write(os.devnull, "districts") == Path(os.devnull)
 
 
-def test_export_through_a_link(tmp_path: Path) -> None:
-    """This function checks that a link to a file stays a link, and that the file gets the new content."""
-    target, link = tmp_path / "data", tmp_path / "d.csv"
-    target.write_text("old", encoding="utf-8")
+@pytest.mark.parametrize("exists", [True, False])
+def test_export_through_a_link(tmp_path: Path, exists: bool) -> None:
+    """This function checks that a link stays a link, and that the file it points to is written, there before or not."""
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    target, link = folder / "data", tmp_path / "d.csv"
+    if exists:
+        target.write_text("old", encoding="utf-8")
     try:
         link.symlink_to(target)
     except OSError:
@@ -873,6 +878,36 @@ def test_export_through_a_link(tmp_path: Path) -> None:
     client.to_csv(link, "districts")
     assert link.is_symlink()
     assert target.read_text(encoding="utf-8").startswith("id,name")
+    assert list(folder.iterdir()) == [target]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has rights, not modes")
+def test_export_keeps_the_mode_of_the_earlier_file(tmp_path: Path) -> None:
+    """This function checks that a replaced file keeps its mode, and that a new one has that of any new file."""
+    client, _ = make_client()
+    direct, path = tmp_path / "direct.csv", tmp_path / "d.csv"
+    direct.write_text("old", encoding="utf-8")
+    client.to_csv(path, "districts")
+    assert path.stat().st_mode == direct.stat().st_mode
+    path.chmod(0o600)
+    client.to_csv(path, "districts")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_export_refuses_a_read_only_file(tmp_path: Path) -> None:
+    """This function checks that a read-only file is refused in its own name and stays as it was."""
+    client, _ = make_client()
+    path = tmp_path / "d.csv"
+    path.write_bytes(b"the earlier file")
+    path.chmod(0o400)
+    if os.access(path, os.W_OK):
+        pytest.skip("this account may write to a read-only file")
+    with pytest.raises(PermissionError) as refused:
+        client.to_csv(path, "districts")
+    path.chmod(0o600)
+    assert Path(refused.value.filename) == path
+    assert path.read_bytes() == b"the earlier file"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_refused_excel_value_keeps_the_earlier_file(

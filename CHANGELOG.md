@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   final file, so a write that failed halfway left a cut file in place of the earlier
   one. The earlier file now stays as it was. More rows than an Excel sheet holds are
   refused with an error that names the other formats.
+- **Known fault, not corrected here:** on Windows, with Python 3.12.4 or later, a CSV
+  that `update_csv` keeps can be opened only by the account that wrote it,
+  administrators and the system, even in a folder shared with others. wrapkit, which
+  writes it, does this up to version 0.11.9, and it stays so until wrapkit is
+  updated. The data in the file are right. `icacls FILE /reset` gives it the rights
+  of its folder, until the next update.
 - With `start`, `update_csv` and `new_observations` fetch what is asked for, as
   before, and log a warning that names the fuels for which it leaves days out.
 - The documentation said that the first run of `update_csv` writes the full extract.
