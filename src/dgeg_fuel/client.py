@@ -51,6 +51,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import datetime as dt  # For default date ranges and date parsing
 import importlib.metadata  # For the package version in the User-Agent
 import json  # For the in-memory catalogue memo key
+import numbers  # For accepting NumPy integers as ids
 from pathlib import Path  # For the output file paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
@@ -77,13 +78,18 @@ from dgeg_fuel.frames import (
     _tidy_daily,  # For the tidy daily averages
     _tidy_prices,  # For the tidy station prices
     _write_excel,  # For writing Excel workbooks
+    _write_whole,  # For keeping an earlier file when a write fails
 )
 from dgeg_fuel.incremental import (
     _UPDATABLE,  # For the updatable datasets
+    _gap_text,  # For naming the fuels that lack days
+    _gaps,  # For finding the fuels that lack days
     _key_columns,  # For the columns that identify a row
     _read_existing,  # For loading a prior extract
     _select_new,  # For picking new or revised rows
+    _stored_spans,  # For the days a stored extract holds
     _update_csv,  # For the update of a stored CSV
+    _update_start,  # For the first day an update asks for
 )
 from dgeg_fuel.models import Station  # For the station record
 from dgeg_fuel.parsing import (
@@ -633,15 +639,28 @@ class DGEGFuel(BaseClient):
                 instead (e.g. one district's municipalities).
 
         Returns:
-            list[int]: The ids, in input order, without duplicates.
+            list[int]: The ids, in input order, without duplicates; empty only
+            for ``None``.
 
         Raises:
-            ValueError: If a name matches nothing in the catalogue.
+            ValueError: If a name matches nothing in the catalogue, if the
+                selection is empty (the API would read that as no filter and
+                send everything), or for ``True``, which the command line
+                passes for an option without a value.
         """
         ids: list[int] = []
         folded: pd.Series[str] | None = None
-        for value in _as_list(values):
-            if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+        chosen = _as_list(values)
+        if values is not None and not chosen:
+            msg = f"An empty {kind} filter selects nothing; leave it out to get everything"
+            raise ValueError(msg)
+        for value in chosen:
+            if isinstance(value, bool):
+                msg = f"Expected a {kind} id or name, got {value}"
+                raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - bad input is a ValueError here
+            if isinstance(value, numbers.Integral) or (
+                isinstance(value, str) and value.isdigit()
+            ):
                 ids.append(int(value))
                 continue
             if catalogue is None:
@@ -731,6 +750,8 @@ class DGEGFuel(BaseClient):
         Args:
             fuels (object): Fuel ids or names (``3201``, ``"Gasóleo simples"``,
                 ``[3201, 2101]`` or ``"3201,2101"``); ``None`` for all fuels.
+                An empty list or text is an error, here and in the other
+                filters.
             brand (int | str | None): One brand id or name, e.g. ``"GALP"``.
             station_type (int | str | None): One station-type id or name.
             district (int | str | None): One district id or name.
@@ -959,20 +980,33 @@ class DGEGFuel(BaseClient):
         """
         This method downloads the daily national average prices (``PMD``).
 
-        DGEG publishes, for each day and fuel, the mean price across reporting
-        stations, the mean before discounts, the standard deviation, the
-        minimum and maximum and the number of stations. The history starts on
-        2008-11-18 for the "especial" fuels (with ``num_stations`` 0 until
-        2009-12-21); "Gasóleo simples" and "Gasolina simples 95" start in
-        spring 2015, with full coverage from 2015-06-01. The latest day is
-        usually yesterday.
+        DGEG publishes, for each day and fuel, the mean price, the mean before
+        discounts, a minimum and a maximum, the number of stations and a figure
+        named ``DescPadrao``. The history starts on 2008-11-18 for the
+        "especial" fuels (with ``num_stations`` 0 until 2009-12-21); "Gasóleo
+        simples" and "Gasolina simples 95" start in spring 2015, with full
+        coverage from 2015-06-01. The latest day is usually yesterday.
+
+        ``mean_price`` is not a plain mean over stations: the portal says that
+        it is weighted by the quantities sold in the last known period and
+        includes discounts such as fleet cards. The minimum and the maximum
+        leave discounts out, so ``mean_price`` can lie below ``min_price``.
+
+        Three columns change their meaning on 28 September 2021. Up to the day
+        before, ``price_std`` behaves like a standard deviation of the prices,
+        and ``min_price`` and ``max_price`` are the mean before discounts minus
+        and plus four times that figure (computed limits, not the prices of any
+        station). From that day on ``price_std`` is not a standard deviation of
+        the station prices, despite its name. It holds DGEG's ``DescPadrao``,
+        which DGEG does not explain.
 
         The endpoint pages by date: a page of N holds N dates for every fuel
         asked for. Pages are fetched until one holds fewer than N dates or the
         API reports nothing found.
 
         Args:
-            fuels (object): Fuel ids or names; ``None`` for every fuel.
+            fuels (object): Fuel ids or names; ``None`` for every fuel. An
+                empty list or text is an error.
             start (str | dt.date | None): First day, ``YYYY-MM-DD``. Defaults to
                 30 days before ``end``.
             end (str | dt.date | None): Last day, ``YYYY-MM-DD``. Defaults to
@@ -1107,7 +1141,7 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_csv(path, index=False)
+        _write_whole(path, lambda part: frame.to_csv(part, index=False))
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
@@ -1147,7 +1181,7 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_parquet(path, index=False)
+        _write_whole(path, lambda part: frame.to_parquet(part, index=False))
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
@@ -1167,14 +1201,24 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_json(path, orient="records", date_format="iso", force_ascii=False)
+        _write_whole(
+            path,
+            lambda part: frame.to_json(
+                part, orient="records", date_format="iso", force_ascii=False
+            ),
+        )
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
     # ------------------------------------------------------------------ #
     # Incremental update
     # ------------------------------------------------------------------ #
-    def _fresh(self, dataset: str, kwargs: Mapping[str, Any]) -> pd.DataFrame:
+    def _fresh(
+        self,
+        dataset: str,
+        kwargs: Mapping[str, Any],
+        existing: pd.DataFrame | str | Path,
+    ) -> pd.DataFrame:
         """
         This method fetches a dataset that :meth:`update_csv` can key, or refuses.
 
@@ -1182,6 +1226,8 @@ class DGEGFuel(BaseClient):
             dataset (str): ``daily_averages``, ``stations`` or
                 ``station_prices`` (dashes allowed).
             kwargs (Mapping[str, Any]): Arguments for that method.
+            existing (pd.DataFrame | str | Path): The stored extract, which
+                decides the days asked for of the daily averages.
 
         Returns:
             pd.DataFrame: The fetched frame.
@@ -1195,7 +1241,109 @@ class DGEGFuel(BaseClient):
                 f"choose one of {', '.join(_UPDATABLE)}, not {dataset!r}"
             )
             raise ValueError(msg)
+        if dataset.replace("-", "_") == "daily_averages":
+            spans = _stored_spans(existing)
+            if spans:
+                return self._fresh_averages(kwargs, spans)
         return self._frame(dataset, kwargs)
+
+    def _fresh_averages(
+        self, kwargs: Mapping[str, Any], spans: dict[str, tuple[dt.date, dt.date]]
+    ) -> pd.DataFrame:
+        """
+        This method fetches the daily averages that a stored extract lacks or may see revised.
+
+        Without ``start``, one request covers the days from
+        :func:`_update_start` on. The fuels the extract does not hold, or holds
+        only up to an earlier day, are then fetched from there. With ``start``
+        nothing more is fetched and a warning names those fuels.
+
+        Args:
+            kwargs (Mapping[str, Any]): Arguments for :meth:`daily_averages`.
+            spans (dict[str, tuple[dt.date, dt.date]]): The first and last
+                stored day of each fuel.
+
+        Returns:
+            pd.DataFrame: The fetched frame, in the order of
+            :meth:`daily_averages`.
+        """
+        options = dict(kwargs)
+        fuels = options.get("fuels")
+        # Resolved once: an iterator could not be read again.
+        ids = None if fuels is None else self._resolve(fuels, "fuel")
+        today = dt.datetime.now(tz=dt.UTC).date()
+        end = _to_date(options.get("end"), today)
+        given = options.get("start") is not None
+        start = (
+            _to_date(options["start"], end)
+            if given
+            else _update_start(spans, min(end, today))
+        )
+        options |= {"fuels": ids, "start": start}
+        fresh = self._frame("daily_averages", options)
+        names = {str(fuel) for fuel in fresh["fuel"]}
+        if given:
+            gaps = _gaps(names, spans, start)
+            if gaps:
+                _log.warning(
+                    "start=%s leaves out earlier days that the stored extract may "
+                    "lack: %s. To complete them, run once with start=%s",
+                    start,
+                    _gap_text(gaps),
+                    min(gaps.values()),
+                )
+            return fresh
+        if ids is not None and len(ids) > len(names):
+            # A fuel with no recent row may still have earlier ones: for one that
+            # DGEG stopped publishing, only the days after its last stored one
+            # are asked for.
+            catalogue = self.fuel_types()
+            names |= set(catalogue.loc[catalogue["id"].isin(ids), "name"])
+        return self._complete(fresh, _gaps(names, spans, start), options)
+
+    def _complete(
+        self, fresh: pd.DataFrame, gaps: dict[str, dt.date], options: Mapping[str, Any]
+    ) -> pd.DataFrame:
+        """
+        This method adds the days before ``start`` that a stored extract lacks for some fuels.
+
+        Args:
+            fresh (pd.DataFrame): The rows from ``start`` on.
+            gaps (dict[str, dt.date]): Fuel name to first missing day, from
+                :func:`_gaps`.
+            options (Mapping[str, Any]): The arguments ``fresh`` was fetched
+                with.
+
+        Returns:
+            pd.DataFrame: ``fresh`` and the added rows, in the order of
+            :meth:`daily_averages`.
+        """
+        if not gaps:
+            return fresh
+        catalogue = self.fuel_types()
+        ids = dict(zip(catalogue["name"], catalogue["id"], strict=True))
+        parts = [fresh]
+        for first in sorted(set(gaps.values())):
+            fuels = [
+                int(ids[f]) for f, day in gaps.items() if day == first and f in ids
+            ]
+            if fuels:
+                span = {"start": first, "end": options["start"] - dt.timedelta(days=1)}
+                more = {**options, **span, "fuels": fuels}
+                parts.append(self._frame("daily_averages", more))
+        unknown = {fuel: day for fuel, day in gaps.items() if fuel not in ids}
+        if unknown:
+            _log.warning(
+                "Earlier days not fetched, as the catalogue lacks the fuel: %s. To "
+                "complete them, run once without fuels and with start=%s",
+                _gap_text(unknown),
+                min(unknown.values()),
+            )
+        parts = [part for part in parts if not part.empty] or [fresh]
+        order = (
+            ["fuel", "variable", "date"] if options.get("tidy") else ["date", "fuel"]
+        )
+        return pd.concat(parts).sort_values(order, ignore_index=True)
 
     def new_observations(
         self,
@@ -1212,7 +1360,8 @@ class DGEGFuel(BaseClient):
         already hold (a DataFrame or a CSV path), it fetches the dataset and
         returns only rows whose key is not stored yet, plus (with
         ``include_revisions``) rows whose values changed. See
-        :meth:`update_csv` for the keys.
+        :meth:`update_csv` for the keys and for the days asked for of the
+        daily averages.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract or a CSV
@@ -1227,7 +1376,7 @@ class DGEGFuel(BaseClient):
         Returns:
             pd.DataFrame: The missing (and optionally revised) rows.
         """
-        fresh = self._fresh(dataset, kwargs)
+        fresh = self._fresh(dataset, kwargs, existing)
         key = _key_columns(fresh)
         new = _select_new(
             fresh,
@@ -1244,13 +1393,26 @@ class DGEGFuel(BaseClient):
         """
         This method incrementally updates a CSV with new and revised rows.
 
-        The first run (file missing or empty) writes the full extract. Later
+        The first run (file missing or empty) writes everything it fetched. Later
         runs read the file, fetch the dataset, upsert on the row key, overwrite
         revised values, append new rows and keep the stored history the new
         pull no longer covers. If nothing changed the file is left untouched.
         The update is wrapkit's ``update_frame``: rows are sorted by the key
         with the time last, and the same extract has the same bytes on every
         run.
+
+        Days asked for of ``daily_averages`` without ``start``: the first run
+        takes the last 30 days only, so give it ``start`` for a longer file. A
+        later run starts 30 days before the last stored day (however long ago
+        that is), but not before the file's first day. Fuels the file does not
+        hold yet are fetched from the file's first day, and fuels left out of
+        recent runs from the day after their last one, in requests of their
+        own. A ``start`` that is given is kept to; if it leaves such days out,
+        a warning names the fuels.
+
+        The file does not record the filters of ``stations``. Give the same
+        ones at every run: a run with other filters, or none, adds the
+        stations it finds to the file.
 
         Keys: ``date`` and ``fuel`` for ``daily_averages`` (a daily time
         series); ``station_id``, ``fuel`` and ``updated_at`` for ``stations``
@@ -1275,4 +1437,4 @@ class DGEGFuel(BaseClient):
             pd.DataFrame: The rows added or revised; empty when already up to
             date.
         """
-        return _update_csv(Path(path), self._fresh(dataset, kwargs))
+        return _update_csv(Path(path), self._fresh(dataset, kwargs, path))

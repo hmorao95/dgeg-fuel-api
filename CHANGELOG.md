@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Without `start`, `update_csv` no longer adds days before the file's first day.
+- `dgeg-fuel update-csv` no longer takes `-d` for `--dataset`, as `--district` begins
+  with the same letter. The command stops before it fetches anything; write
+  `--dataset`.
+- `dgeg-fuel update-csv` refuses `--station-id` with a dataset other than
+  `station_prices`. With `--dataset stations` it was ignored, and every station of
+  the country was written.
+
+### Fixed
+
+- `update_csv` and `new_observations` left a hole in the daily averages when the last
+  stored day was more than 31 days ago, without a warning. Without `start` they
+  always asked for the last 30 days. They now start 30 days before the last stored
+  day.
+- A fuel added to an existing file got the last 30 days only. It is now fetched from
+  the file's first day. A fuel left out of recent runs is completed from the day
+  after its last one.
+- **Files to complete:** files of daily averages that all releases up to 0.6.0
+  updated without `start`, after a pause of more than 31 days or with a fuel added
+  later. Look, fuel by fuel, for two dates in a row more than one day apart, or for
+  a first date later than the file's. Some fuels do begin later (the "simples"
+  fuels in 2015) or have days DGEG does not publish (Biodiesel B15). An ordinary run
+  does not fill such holes. Run `update_csv` once with the file's usual arguments and
+  `start` at its first day; nothing has to be deleted.
+- `dgeg-fuel update-csv --dataset stations` takes `--brand`, `--station-type`,
+  `--district` and `--municipalities`, as `update_csv` does in Python. Up to 0.6.0
+  such a command wrote every station of the country into the file and only then
+  reported the unknown option. With another dataset these options are an error, and
+  nothing is written. A misspelt option is still reported only after the command has
+  run.
+- **Files to correct:** files of station prices that such a command, or one with
+  `--dataset stations --station-id`, updated. Delete the rows of the stations you did
+  not ask for. The columns `station_id`, `brand`, `station_type`, `district` and
+  `municipality` show them. A tidy file has only `station_id`; compare it with the ids
+  that `stations` returns for your filter.
+- An empty filter, such as `fuels=[]` or `municipalities=""`, returned every fuel or
+  the whole country. It raises a `ValueError` now; `None` still means no filter. So
+  does an option without a value on the command line (`--municipalities` alone), which
+  was taken for id 1. A file written with an empty filter holds more fuels or stations
+  than were asked for; delete their rows.
+- Ids and names in a pandas Series or Index, a NumPy array, a generator or the keys of
+  a dict are accepted. They raised "Unknown fuel".
+- `to_csv`, `to_excel`, `to_parquet` and `to_json` (and `--out`) wrote straight to the
+  final file, so a write that failed halfway left a cut file in place of the earlier
+  one. The earlier file now stays as it was. More rows than an Excel sheet holds are
+  refused with an error that names the other formats.
+- **Known fault, not corrected here:** on Windows, with Python 3.12.4 or later, a CSV
+  that `update_csv` keeps can be opened only by the account that wrote it,
+  administrators and the system, even in a folder shared with others. wrapkit, which
+  writes it, does this up to version 0.11.9, and it stays so until wrapkit is
+  updated. The data in the file are right. `icacls FILE /reset` gives it the rights
+  of its folder, until the next update.
+- With `start`, `update_csv` and `new_observations` fetch what is asked for, as
+  before, and log a warning that names the fuels for which it leaves days out.
+- The documentation said that the first run of `update_csv` writes the full extract.
+  Without `start` it writes the last 30 days of the daily averages.
+- The documentation called `price_std` the standard deviation and a value of 0 real.
+  All releases up to 0.6.0 say so. It fits DGEG's figures up to 27 September 2021.
+  From 28 September 2021, the same day for all 14 fuels, it does not: for example
+  the figure is above 0 on days with a single station. DGEG does not explain the
+  field (`DescPadrao`). The column keeps its name and its figures, and the
+  documentation now gives both periods. Do not use it as a measure of price
+  dispersion from 28 September 2021 on, and check any analysis that did.
+- The documentation called `mean_price` the mean across stations, and `min_price` and
+  `max_price` the minimum and the maximum. It now says that
+  - `mean_price` is weighted by the quantities sold and after discounts, as the portal
+    states, and so can lie below `min_price`;
+  - up to 27 September 2021 `min_price` and `max_price` are computed limits, the mean
+    before discounts minus and plus four times `price_std`. A series of the price
+    range breaks on 28 September 2021.
+
 ## [0.6.0] - 2026-12-24
 
 ### Changed

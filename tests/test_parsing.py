@@ -46,6 +46,7 @@ def test_as_list_flattens_fire_shapes() -> None:
     assert parsing._as_list(None) == []
     assert parsing._as_list(3201) == [3201]
     assert parsing._as_list("3201, 2101,") == ["3201", "2101"]
+    assert parsing._as_list(b"3201") == [b"3201"]
     assert parsing._as_list((3201, "Gasóleo simples")) == [3201, "Gasóleo simples"]
 
 

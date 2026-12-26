@@ -3,17 +3,26 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For date bounds
+import errno  # For the error of a refused folder
 import logging  # For the log levels caplog captures
+import os  # For the null device and the operating system
+import stat  # For the mode of a file
+import subprocess  # For asking Windows who may open a file  # ruff: ignore[suspicious-subprocess-import] - runs icacls
 import time  # For patching out sleeps
+from pathlib import Path  # For the output paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     cast,  # For typing the fakes as real objects
 )
 
+import numpy as np  # For ids held in NumPy arrays
 import pandas as pd  # For timestamps and dtype checks
 import pytest  # For fixtures, parameters, patches and raised errors
 import requests  # For the session type in casts
 import wrapkit.testing as wrapkit_testing  # For wrapkit's recording session
+from openpyxl.utils.exceptions import (
+    IllegalCharacterError,  # For text a workbook cannot hold
+)
 from wrapkit.http import Throttle  # For a fresh throttle
 
 from dgeg_fuel import (
@@ -22,6 +31,7 @@ from dgeg_fuel import (
     DGEGFuel,  # For the client under test
     RateLimitError,  # For the rate-limit error
     Station,  # For the station record
+    frames,  # For the Excel row limit
     parsing,  # For the PMD price columns
 )
 from dgeg_fuel import client as dgeg_client  # For the client module's page sizes
@@ -42,7 +52,6 @@ from fakes import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable  # For the type of the route handlers
-    from pathlib import Path  # For the output paths
 
 
 # --------------------------------------------------------------------------- #
@@ -466,6 +475,71 @@ def test_resolve_unknown_name_raises() -> None:
         client._resolve("Hidrogénio", "fuel")
 
 
+@pytest.mark.parametrize(
+    "ids",
+    [
+        pd.Series([3201, 2101]),
+        pd.Index([3201, 2101]),
+        np.array([3201, 2101]),
+        [np.int64(3201), np.int64(2101)],
+        dict.fromkeys([3201, 2101]).keys(),
+        pd.Series(["Gasolina simples 95", "Gasóleo simples"]),
+    ],
+    ids=["Series", "Index", "array", "numpy integers", "dict keys", "names"],
+)
+def test_resolve_takes_any_collection(ids: object) -> None:
+    """This function checks that pandas, NumPy and other collections count as a list of ids or names."""
+    client, _ = make_client()
+    assert client._resolve(ids, "fuel") == [3201, 2101]
+    assert client._resolve((i for i in [ids]), "fuel") == [3201, 2101]
+
+
+@pytest.mark.parametrize(
+    "nothing",
+    [[], (), set(), "", " ", ",", pd.Series(dtype="int64"), np.array([]), iter(())],
+    ids=[
+        "list",
+        "tuple",
+        "set",
+        "text",
+        "blank",
+        "comma",
+        "Series",
+        "array",
+        "iterator",
+    ],
+)
+def test_empty_selection_is_an_error(nothing: object) -> None:
+    """This function checks that an empty selection does not mean everything, and that no data are asked for."""
+    client, session = make_client()
+    with pytest.raises(ValueError, match="selects nothing"):
+        client.daily_averages(fuels=nothing)
+    with pytest.raises(ValueError, match="selects nothing"):
+        client.stations(municipalities=nothing)
+    assert session.calls == []
+
+
+def test_empty_filter_of_one_value_is_an_error(tmp_path: Path) -> None:
+    """This function checks that a blank brand or district is refused too, and None still means no filter."""
+    client, session = make_client()
+    with pytest.raises(ValueError, match="empty brand"):
+        client.to_csv(tmp_path / "s.csv", "stations", brand="")
+    with pytest.raises(ValueError, match="empty district"):
+        client.municipalities("")
+    assert session.calls == []
+    assert len(client.stations(brand=None, municipalities=None)) == 3
+
+
+def test_option_without_a_value_is_an_error() -> None:
+    """This function checks that True, which the command line passes for a bare --fuels, is not taken for id 1."""
+    client, session = make_client()
+    with pytest.raises(ValueError, match="got True"):
+        client.daily_averages(fuels=True)
+    with pytest.raises(ValueError, match="got True"):
+        client.stations(municipalities=True)
+    assert session.calls == []
+
+
 def test_resolve_one_rejects_several() -> None:
     """This function checks that single-valued filters reject more than one id."""
     client, _ = make_client()
@@ -703,6 +777,171 @@ def test_to_excel_writes_formulas_as_text(
     client, _ = make_client()
     monkeypatch.setattr(client, "districts", formula_frame)
     assert_formulas_are_text(client.to_excel(tmp_path / "f.xlsx", "districts"))
+
+
+@pytest.mark.parametrize("kind", ["csv", "parquet", "json"])
+def test_failed_write_keeps_the_earlier_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """This function checks that a write that stops halfway leaves the earlier file as it was, and nothing else."""
+    client, _ = make_client()
+    writers = {
+        "csv": (client.to_csv, "to_csv"),
+        "parquet": (client.to_parquet, "to_parquet"),
+        "json": (client.to_json, "to_json"),
+    }
+    write, method = writers[kind]
+    path = write(tmp_path / f"d.{kind}", "districts")
+    before = path.read_bytes()
+
+    def full_disk(_frame: pd.DataFrame, target: Path, **_kwargs: object) -> None:
+        target.write_bytes(b"half")
+        msg = "No space left on device"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pd.DataFrame, method, full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        write(path, "districts")
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="icacls is a Windows program")
+def test_export_has_the_access_rights_of_its_folder(tmp_path: Path) -> None:
+    """This function checks that on Windows whoever may open a file written directly in a folder may open an export there."""
+    # pytest's own folder is private, so the group Users is let into one inside it.
+    folder = tmp_path / "shared"
+    folder.mkdir()
+
+    def icacls(name: str, *change: str) -> list[bytes]:
+        """This function returns the rights that Windows lists for a file, without its name."""
+        program = Path(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+        listed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - a fixed Windows program
+            [program, name, *change], cwd=folder, capture_output=True, check=True
+        )
+        return listed.stdout.split()[1:]
+
+    icacls(".", "/grant", "*S-1-5-32-545:(OI)(CI)(RX)")
+    direct, new = folder / "direct.csv", folder / "new.csv"
+    direct.write_text("old", encoding="utf-8")
+    rights = icacls(direct.name)
+    assert any(right.endswith(b":(I)(RX)") for right in rights)
+    client, _ = make_client()
+    for path in (new, direct):
+        client.to_csv(path, "districts")
+        assert path.read_text(encoding="utf-8").startswith("id,name")
+        assert icacls(path.name) == rights
+
+
+def test_export_where_new_files_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that a refused folder raises at once and leaves the earlier file, and nothing else."""
+    path = tmp_path / "d.csv"
+    path.write_bytes(b"the earlier file")
+    asked: list[object] = []
+
+    def refuse(folder: object, *_args: object, **_kwargs: object) -> None:
+        """This function refuses a folder, and fails the test when a second name is tried."""
+        asked.append(folder)
+        assert len(asked) == 1, "a second name was tried"
+        raise PermissionError(errno.EACCES, "Access is denied", str(folder))
+
+    client, _ = make_client()
+    monkeypatch.setattr(os, "mkdir", refuse)
+    with pytest.raises(PermissionError, match="Access is denied"):
+        client.to_csv(path, "districts")
+    assert path.read_bytes() == b"the earlier file"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_export_to_a_device() -> None:
+    """This function checks that a device, which no file can replace, is written directly."""
+    client, _ = make_client()
+    for write in (client.to_csv, client.to_json):
+        assert write(os.devnull, "districts") == Path(os.devnull)
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_export_through_a_link(tmp_path: Path, exists: bool) -> None:
+    """This function checks that a link stays a link, and that the file it points to is written, there before or not."""
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    target, link = folder / "data", tmp_path / "d.csv"
+    if exists:
+        target.write_text("old", encoding="utf-8")
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this account may not create links")
+    client, _ = make_client()
+    client.to_csv(link, "districts")
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8").startswith("id,name")
+    assert list(folder.iterdir()) == [target]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has rights, not modes")
+def test_export_keeps_the_mode_of_the_earlier_file(tmp_path: Path) -> None:
+    """This function checks that a replaced file keeps its mode, and that a new one has that of any new file."""
+    client, _ = make_client()
+    direct, path = tmp_path / "direct.csv", tmp_path / "d.csv"
+    direct.write_text("old", encoding="utf-8")
+    client.to_csv(path, "districts")
+    assert path.stat().st_mode == direct.stat().st_mode
+    path.chmod(0o600)
+    client.to_csv(path, "districts")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_export_refuses_a_read_only_file(tmp_path: Path) -> None:
+    """This function checks that a read-only file is refused in its own name and stays as it was."""
+    client, _ = make_client()
+    path = tmp_path / "d.csv"
+    path.write_bytes(b"the earlier file")
+    path.chmod(0o400)
+    if os.access(path, os.W_OK):
+        pytest.skip("this account may write to a read-only file")
+    with pytest.raises(PermissionError) as refused:
+        client.to_csv(path, "districts")
+    path.chmod(0o600)
+    assert Path(refused.value.filename) == path
+    assert path.read_bytes() == b"the earlier file"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_refused_excel_value_keeps_the_earlier_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that text a workbook cannot hold leaves the earlier workbook as it was."""
+    client, _ = make_client()
+    path = client.to_excel(tmp_path / "d.xlsx", "districts")
+    before = path.read_bytes()
+    bad = pd.DataFrame({"name": ["control character \x01"]})
+    monkeypatch.setattr(client, "districts", lambda: bad)
+    with pytest.raises(IllegalCharacterError):
+        client.to_excel(path, "districts")
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_to_excel_rejects_too_many_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that more rows than a sheet holds raise an error that names the other formats."""
+    monkeypatch.setattr(frames, "_EXCEL_ROWS", 4)
+    client, _ = make_client()
+    assert client.to_excel(tmp_path / "d.xlsx", "districts").exists()
+    with pytest.raises(ValueError, match=r"holds 3 rows .* to_csv or to_parquet"):
+        client.to_excel(tmp_path / "f.xlsx", "fuel_types")
+    assert not (tmp_path / "f.xlsx").exists()
+
+
+def test_writers_need_an_existing_folder(tmp_path: Path) -> None:
+    """This function checks that a missing folder is an error that names it."""
+    client, _ = make_client()
+    with pytest.raises(OSError, match=r"non-existent directory.*missing"):
+        client.to_json(tmp_path / "missing" / "d.json", "districts")
 
 
 def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:

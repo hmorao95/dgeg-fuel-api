@@ -13,6 +13,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import datetime as dt  # For default date ranges and date parsing
 import re  # For splitting price text into number and unit
 import unicodedata  # For stripping accents when matching names
+from collections.abc import Iterable  # For telling a collection from one value
 from typing import TYPE_CHECKING, Any  # For type-checking imports and loose series
 
 import pandas as pd  # For the price columns and boards
@@ -51,6 +52,8 @@ _PMD_COLUMNS = {
     "NumPostos": "num_stations",
     "PrecoMedio": "mean_price",
     "PrecoMedioSDesc": "mean_price_before_discount",
+    # A standard deviation up to 27 September 2021 only, and DGEG does not say
+    # what the figure is (see DGEGFuel.daily_averages).
     "DescPadrao": "price_std",
     "PrecoMin": "min_price",
     "PrecoMax": "max_price",
@@ -135,9 +138,8 @@ def _mask_placeholders(frame: pd.DataFrame) -> pd.DataFrame:
 
     On some days (such as 4 to 22 September 2015) a mean, minimum or maximum
     is ``"0,000 €"`` although other figures are there. No fuel has a price of
-    zero, so those are missing. A standard deviation of zero is a real value
-    when every station charges the same; it is missing only where the minimum
-    and the maximum are missing too.
+    zero, so those are missing. ``price_std`` can be zero, for some fuels on every
+    day; it is missing only where the minimum and the maximum are missing too.
 
     Args:
         frame (pd.DataFrame): Daily averages with the :data:`_PMD_PRICES`
@@ -160,7 +162,9 @@ def _as_list(values: object) -> list[object]:
     This function turns a scalar, a comma-separated string or an iterable into a flat list.
 
     Fire hands ``--fuels 3201,2101`` over as a tuple and ``--fuels "Gasóleo
-    simples"`` as a string, so both shapes must be accepted.
+    simples"`` as a string, so both shapes must be accepted. In Python the
+    values may also come in a pandas Series or Index, a NumPy array, a set, a
+    generator or the keys of a dict.
 
     Args:
         values (object): ``None``, an int, a string (possibly comma-separated),
@@ -173,7 +177,8 @@ def _as_list(values: object) -> list[object]:
         return []
     if isinstance(values, str):
         return [v.strip() for v in values.split(",") if v.strip()]
-    if isinstance(values, (list, tuple, set, frozenset)):
+    # Bytes would fall apart into numbers, and so into ids.
+    if isinstance(values, Iterable) and not isinstance(values, bytes):
         return [item for v in values for item in _as_list(v)]
     return [values]
 

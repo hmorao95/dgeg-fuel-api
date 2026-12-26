@@ -35,9 +35,15 @@ station price
 
 daily average
   DGEG's daily national average price of a fuel (PMD, *preço médio diário*),
-  with the mean before discounts, the standard deviation, the minimum and
-  maximum, and the number of reporting stations. See
-  {py:meth}`~dgeg_fuel.DGEGFuel.daily_averages`.
+  weighted by the quantities sold and after discounts, with the mean before
+  discounts, a minimum and a maximum, the number of reporting stations and
+  `price_std`. See {py:meth}`~dgeg_fuel.DGEGFuel.daily_averages`.
+
+price_std
+  This package's name for a figure DGEG publishes with each daily average
+  (`DescPadrao`) without saying what it is. It behaves like a standard deviation
+  of the prices up to 27 September 2021, and not from the next day on. See the
+  notes on the data in {doc}`usage`.
 
 envelope
   The `{"status", "mensagem", "resultado"}` wrapper around every API answer.

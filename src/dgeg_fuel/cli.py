@@ -264,6 +264,10 @@ class _Cli:
         """
         This method downloads daily national average prices.
 
+        The mean is weighted by the quantities sold and after discounts. The
+        minimum, the maximum and ``price_std`` change their meaning on 28
+        September 2021 (see the notes on the data in the README).
+
         Args:
             fuels (Any): Fuel ids or names, comma-separated; all if omitted.
             start (str | None): First day, ``YYYY-MM-DD`` (default: 30 days ago).
@@ -293,6 +297,10 @@ class _Cli:
         end: str | None = None,
         tidy: bool = False,
         station_id: int | None = None,
+        brand: str | None = None,
+        station_type: str | None = None,
+        district: str | None = None,
+        municipalities: Any = None,  # ruff: ignore[any-type] - Fire passes str, int or tuple
     ) -> str:
         """
         This method incrementally updates a CSV (``dgeg-fuel update-csv PATH ...``).
@@ -304,21 +312,47 @@ class _Cli:
                 ``station_prices`` (both a log of price changes).
             fuels (Any): Fuel ids or names, comma-separated; all if omitted
                 (not used by ``station_prices``).
-            start (str | None): First day for ``daily_averages``.
+            start (str | None): First day for ``daily_averages`` (default: 30
+                days before the last stored day; on a first run, 30 days ago).
             end (str | None): Last day for ``daily_averages``.
             tidy (bool): Keep the file in the shared tidy shape.
             station_id (int | None): The station, for ``station_prices``
-                (required there).
+                (required there, an error elsewhere).
+            brand (str | None): For ``stations``: brand id or name.
+            station_type (str | None): For ``stations``: station-type id or
+                name.
+            district (str | None): For ``stations``: district id or name.
+            municipalities (Any): For ``stations``: municipality ids or names,
+                comma-separated. The file does not record the filters, so give
+                the same ones at every run.
 
         Returns:
             str: A status line with the number of rows added or revised.
 
         Raises:
-            ValueError: For ``station_prices`` without ``--station-id``.
+            ValueError: For ``station_prices`` without ``--station-id``, and
+                for ``--station-id`` or a filter of ``stations`` with another
+                dataset.
         """
         kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
         name = dataset.replace("-", "_")
-        if name == "daily_averages":
+        filters = {
+            "brand": brand,
+            "station_type": station_type,
+            "district": district,
+            "municipalities": municipalities,
+        }
+        given = [option for option, value in filters.items() if value is not None]
+        if given and name != "stations":
+            flag = given[0].replace("_", "-")
+            msg = f"--{flag} is an option of stations, not {dataset}"
+            raise ValueError(msg)
+        if station_id is not None and name != "station_prices":
+            msg = f"--station-id is an option of station_prices, not {dataset}"
+            raise ValueError(msg)
+        if name == "stations":
+            kwargs |= filters
+        elif name == "daily_averages":
             kwargs["start"] = as_text(start)
             kwargs["end"] = as_text(end)
         elif name == "station_prices":

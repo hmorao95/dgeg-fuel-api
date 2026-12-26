@@ -8,6 +8,9 @@ and ``as_polars=True`` converts a result to polars.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import os  # For telling Windows apart when a folder is made
+import secrets  # For a folder name that is not in use
+import shutil  # For the mode of a replaced file and removing that folder
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For loose series types
@@ -24,13 +27,17 @@ from wrapkit.frames import tidy_frame  # For the tidy shape shared by the wrappe
 from dgeg_fuel.parsing import _PMD_PRICES  # For the PMD price columns
 
 if TYPE_CHECKING:
-    from pathlib import Path  # For the type of the workbook path
+    from collections.abc import Callable  # For the type of a writing function
+    from pathlib import Path  # For the output paths
 
     # polars is an optional extra; only its type is needed at check time.
     import polars as pl  # For the polars return types
 
 # Measures of the daily averages, in output order, for the tidy ``variable``.
 _PMD_MEASURES = ["num_stations", *_PMD_PRICES]
+
+# Rows of an Excel sheet, the header included.
+_EXCEL_ROWS = 1_048_576
 
 
 def _tidy_unit(unit: pd.Series[Any]) -> pd.Series[Any]:
@@ -128,6 +135,58 @@ def _finish(frame: pd.DataFrame, *, as_polars: bool) -> pd.DataFrame | pl.DataFr
     return _to_polars(frame, "dgeg-fuel-api") if as_polars else frame
 
 
+def _write_whole(path: Path, write: Callable[[Path], object]) -> None:
+    """
+    This function lets ``write`` make a temporary file and moves it over ``path`` once it is complete.
+
+    A write that fails halfway (a full disk, a value the format refuses) so
+    leaves an earlier file of that name as it was. The temporary file lies in
+    a folder of its own next to ``path`` and has the same name, from which
+    pandas infers a compression. A device or a pipe, such as ``/dev/stdout``, is
+    written directly, and a link stays a link: the file it points to is
+    replaced. A file that is replaced keeps its mode, and one that is read-only
+    or locked is refused, as by a write in place.
+
+    The folder is not made with ``tempfile``. On Windows, from Python 3.12.4
+    on, such a folder is private, and a file moved out of it stays closed to
+    other accounts; where new files are refused, ``tempfile`` tries one name
+    after the other there without end.
+
+    Args:
+        path (Path): The destination.
+        write (Callable[[Path], object]): Writes the file to the path it is
+            given.
+
+    Raises:
+        OSError: If the folder of ``path`` does not exist, with the message
+            pandas gives for it, or if it refuses new files. Also if ``path``
+            may not be written.
+    """
+    if path.exists() and not path.is_file():
+        write(path)
+        return
+    if not path.parent.is_dir():
+        msg = f"Cannot save file into a non-existent directory: '{path.parent}'"
+        raise OSError(msg)
+    target = path.resolve()
+    existed = target.exists()
+    if existed:
+        # A read-only or locked file is refused here, as by a write in place.
+        with target.open("ab"):
+            pass
+    folder = target.with_name(f".dgeg-fuel-{secrets.token_hex(8)}")
+    # On Windows the mode 0o700 would make the folder private, as tempfile does.
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        part = folder / path.name
+        write(part)
+        if existed:
+            shutil.copymode(target, part)
+        part.replace(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _write_excel(frame: pd.DataFrame, path: Path) -> None:
     """
     This function writes ``frame`` to an ``.xlsx`` workbook, keeping formula-like text as text.
@@ -148,13 +207,24 @@ def _write_excel(frame: pd.DataFrame, path: Path) -> None:
         ValueError: If the extension is not one pandas writes with openpyxl
             (``.xlsx``, ``.xlsm``), with pandas' own message; a fixed engine
             would otherwise write a workbook under a ``.xls`` or ``.csv`` name.
+            Also if ``frame`` has more rows than a sheet holds.
     """
     if path.suffix not in {".xlsx", ".xlsm"}:
         msg = f"No engine for filetype: '{path.suffix.removeprefix('.')}'"
         raise ValueError(msg)
-    with pd.ExcelWriter(path, engine="openpyxl") as writer:
-        frame.to_excel(writer, index=False, sheet_name="Sheet1")
-        for row in writer.sheets["Sheet1"].iter_rows():
-            for cell in row:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
+    if len(frame) >= _EXCEL_ROWS:
+        msg = (
+            f"An Excel sheet holds {_EXCEL_ROWS - 1} rows below its header, got "
+            f"{len(frame)}; use to_csv or to_parquet"
+        )
+        raise ValueError(msg)
+
+    def write(part: Path) -> None:
+        with pd.ExcelWriter(part, engine="openpyxl") as writer:
+            frame.to_excel(writer, index=False, sheet_name="Sheet1")
+            for row in writer.sheets["Sheet1"].iter_rows():
+                for cell in row:
+                    if cell.data_type == "f":
+                        cell.data_type = "s"
+
+    _write_whole(path, write)

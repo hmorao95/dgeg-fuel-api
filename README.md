@@ -26,8 +26,8 @@ needs no key. It returns:
 - the current price of every fuel at every station, with the station's brand,
   type, address and coordinates;
 - each station's details: opening hours, services and payment methods;
-- the daily national average price of each fuel, with the minimum, maximum,
-  standard deviation and number of reporting stations, back to November 2008.
+- the daily national average price of each fuel, with a minimum, a maximum and
+  the number of reporting stations, back to November 2008.
 
 Prices arrive as Portuguese text ("1,959 €", "2,149 €/litro"), every answer is
 wrapped in a status envelope, and the averages are paged by date. This wrapper
@@ -42,7 +42,9 @@ handles those details:
 - Downloads daily national averages over any date range, with every price field
   as a float and the station count as an integer.
 - Accepts names as well as ids in every filter (`fuels=["Gasóleo simples"]`,
-  `municipalities="Oeiras"`), matched without regard to case or accents.
+  `municipalities="Oeiras"`), matched without regard to case or accents. A list,
+  a pandas Series or a NumPy array will do. An empty one is an error; leave the
+  filter out for everything.
 - Exports to CSV, Excel, Parquet or JSON, from Python or the command line.
 - Keeps to one request per second and retries rate-limit and server errors
   (see [Request limits](#request-limits)). Nothing is cached: every call goes
@@ -103,7 +105,10 @@ dgeg.to_parquet("pmd.parquet", "daily_averages", fuels=2101, start="2015-06-01")
 
 `daily_averages()` returns `date`, `fuel`, `unit`, `num_stations`, `mean_price`,
 `mean_price_before_discount`, `price_std`, `min_price`, `max_price` and
-`mean_price_4dp` (the mean to four decimals).
+`mean_price_4dp` (the mean to four decimals). `mean_price` is weighted by sales
+and after discounts, and the meaning of `price_std`, `min_price` and
+`max_price` changes on 28 September 2021: see
+[Notes on the data](#notes-on-the-data) before using them.
 
 ### Tidy output
 
@@ -137,12 +142,27 @@ pip install "dgeg-fuel-api[polars]"
 ### Incremental updates
 
 ```python
-dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # run daily
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101, start="2015-06-01")  # once
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # every later run
 dgeg.update_csv("prices.csv", "stations", municipalities="Oeiras")
 delta = dgeg.new_observations(old_frame, "daily_averages", start="2026-01-01")
 ```
 
-The first run writes the full extract; later runs upsert on the row key
+The days asked for of the daily averages, without `start`:
+
+- The first run writes the last 30 days only. Give it `start` for a longer file.
+- A later run starts 30 days before the last stored day, however long ago that is,
+  and never before the file's first day.
+- A fuel the file does not hold yet is fetched from the file's first day, and one
+  left out of recent runs from where it stopped, in requests of their own.
+
+A `start` you give is kept to. If it leaves such days out, a warning names the
+fuels and the `start` that completes them.
+
+The file does not record the filters of `stations`. Give the same ones at every
+run: a run with other filters, or none, adds the stations it finds to the file.
+
+The first run writes everything it fetched; later runs upsert on the row key
 (`date` and `fuel` for daily averages; `station_id`, `fuel` and `updated_at`
 for station prices; the dimension columns plus `date` in the tidy shape),
 overwrite revised values, append new rows and keep history the new pull no
@@ -172,6 +192,7 @@ uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.c
 uv run dgeg-fuel daily-averages --tidy --out pmd.parquet
 uv run dgeg-fuel update-csv pmd.csv --fuels 2101          # daily averages
 uv run dgeg-fuel update-csv prices.csv --dataset stations --tidy
+uv run dgeg-fuel update-csv oeiras.csv --dataset stations --municipalities Oeiras
 uv run dgeg-fuel update-csv board.csv --dataset station_prices --station-id 93269
 ```
 
@@ -186,12 +207,33 @@ Every command also takes `--log-level` and `--log-file` (see [Logging](#logging)
   report zero stations until 2009-12-21. "Gasóleo simples" and "Gasolina
   simples 95" start in spring 2015, with full coverage from 2015-06-01. The
   latest day is normally yesterday.
+- **Means.** `mean_price` is not a plain mean over stations. The portal says that
+  the prices are weighted by the quantities sold in the last known period and
+  include discounts such as fleet cards. `mean_price_before_discount` leaves the
+  discounts out, and so do `min_price` and `max_price`, so `mean_price` can lie
+  below `min_price`.
+- **Minimum, maximum and `price_std` change on 28 September 2021**, for all 14
+  fuels. Do not build a series of price dispersion across that day.
+  - Up to 27 September 2021, `price_std` behaves like a standard deviation of the
+    prices. `min_price` and `max_price` are the mean before discounts minus and
+    plus four times that figure, to rounding, in all but 11 of the 6,616 rows read.
+    They are computed limits, not the lowest and highest price of a station.
+  - From 28 September 2021 that relation is gone, and `price_std` is not a standard
+    deviation of the station prices, despite its name. It is above 0 on days with a
+    single station. From September 2025 to December 2026 it is 0.080 for Biodiesel
+    B15 on every day published, and 0 for heating oil although the minimum and the
+    maximum differ. Do not use it as a measure of dispersion from that day on.
+
+  The column holds DGEG's `DescPadrao` as published. DGEG does not say what the
+  figure is; the name `price_std` is this package's. The dates rest on DGEG's
+  answers of 25 December 2026: every day for "Gasóleo especial", and for the other
+  fuels December 2009 to April 2010, June to December 2021 and September 2025 to
+  December 2026.
 - **Missing figures.** On some days the API sends `0,000 €` for averages it does
   not hold: for example the means of 4 to 22 September 2015, and the mean before
-  discounts, standard deviation, minimum and maximum of 19, 20, 22 and 23
-  December 2009. `daily_averages` returns them as missing. A standard deviation
-  of 0 next to a minimum and a maximum is real (every station charged the same)
-  and is kept.
+  discounts, `price_std`, minimum and maximum of 19, 20, 22 and 23 December
+  2009. `daily_averages` returns them as missing. A `price_std` of 0 next to a
+  minimum or a maximum is kept as DGEG publishes it.
 - **Units.** Most fuels are priced per litre. Compressed and liquefied natural
   gas are priced per kg or per m³; check `price_unit` or `unit`.
 - **Times.** `updated_at` is the station's last report, in Portuguese local time.
