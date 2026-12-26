@@ -409,11 +409,22 @@ def test_update_csv_fuel_missing_from_the_catalogue(
     assert f"{PETROL} (from {_ago(100)})" in caplog.text
 
 
-def test_update_csv_file_without_rows(tmp_path: Path) -> None:
+def test_update_csv_refuses_a_file_of_station_prices(tmp_path: Path) -> None:
+    """This function checks that a file of another dataset is refused and left as it was."""
+    csv = tmp_path / "prices.csv"
+    client, _ = _daily_client()
+    client.update_csv(csv, "stations")
+    before = csv.read_bytes()
+    with pytest.raises(SchemaChangeError):
+        client.update_csv(csv, "daily_averages", fuels=2101)
+    assert csv.read_bytes() == before
+
+
+def test_new_observations_of_a_file_without_rows(tmp_path: Path) -> None:
     """This function checks that a file with a header only is filled as on a first run."""
     csv = tmp_path / "pmd.csv"
     client, session = _daily_client()
     client.daily_averages(2101).head(0).to_csv(csv, index=False)
     session.calls.clear()
-    client.update_csv(csv, "daily_averages", fuels=2101)
+    assert not client.new_observations(csv, fuels=2101).empty
     assert _asked(session) == [("2101", _ago(30), TODAY)]
