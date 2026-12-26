@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   was taken for id 1.
 - Ids and names in a pandas Series or Index, a NumPy array, a generator or the keys of
   a dict are accepted. They raised "Unknown fuel".
+- `to_csv`, `to_excel`, `to_parquet` and `to_json` (and `--out`) wrote straight to the
+  final file, so a write that failed halfway left a cut file in place of the earlier
+  one. The earlier file now stays as it was. More rows than an Excel sheet holds are
+  refused with an error that names the other formats.
 - With `start`, `update_csv` and `new_observations` fetch what is asked for, as
   before, and log a warning that names the fuels for which it leaves days out.
 - The documentation said that the first run of `update_csv` writes the full extract.

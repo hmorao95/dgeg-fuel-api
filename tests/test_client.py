@@ -15,6 +15,9 @@ import pandas as pd  # For timestamps and dtype checks
 import pytest  # For fixtures, parameters, patches and raised errors
 import requests  # For the session type in casts
 import wrapkit.testing as wrapkit_testing  # For wrapkit's recording session
+from openpyxl.utils.exceptions import (
+    IllegalCharacterError,  # For text a workbook cannot hold
+)
 from wrapkit.http import Throttle  # For a fresh throttle
 
 from dgeg_fuel import (
@@ -23,6 +26,7 @@ from dgeg_fuel import (
     DGEGFuel,  # For the client under test
     RateLimitError,  # For the rate-limit error
     Station,  # For the station record
+    frames,  # For the Excel row limit
     parsing,  # For the PMD price columns
 )
 from dgeg_fuel import client as dgeg_client  # For the client module's page sizes
@@ -504,12 +508,10 @@ def test_resolve_takes_any_collection(ids: object) -> None:
 def test_empty_selection_is_an_error(nothing: object) -> None:
     """This function checks that an empty selection does not mean everything, and that no data are asked for."""
     client, session = make_client()
-    for call in (
-        lambda: client.daily_averages(fuels=nothing),
-        lambda: client.stations(municipalities=nothing),
-    ):
-        with pytest.raises(ValueError, match="selects nothing"):
-            call()
+    with pytest.raises(ValueError, match="selects nothing"):
+        client.daily_averages(fuels=nothing)
+    with pytest.raises(ValueError, match="selects nothing"):
+        client.stations(municipalities=nothing)
     assert session.calls == []
 
 
@@ -771,6 +773,67 @@ def test_to_excel_writes_formulas_as_text(
     client, _ = make_client()
     monkeypatch.setattr(client, "districts", formula_frame)
     assert_formulas_are_text(client.to_excel(tmp_path / "f.xlsx", "districts"))
+
+
+@pytest.mark.parametrize("kind", ["csv", "parquet", "json"])
+def test_failed_write_keeps_the_earlier_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """This function checks that a write that stops halfway leaves the earlier file as it was, and nothing else."""
+    client, _ = make_client()
+    writers = {
+        "csv": (client.to_csv, "to_csv"),
+        "parquet": (client.to_parquet, "to_parquet"),
+        "json": (client.to_json, "to_json"),
+    }
+    write, method = writers[kind]
+    path = write(tmp_path / f"d.{kind}", "districts")
+    before = path.read_bytes()
+
+    def full_disk(_frame: pd.DataFrame, target: Path, **_kwargs: object) -> None:
+        target.write_bytes(b"half")
+        msg = "No space left on device"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pd.DataFrame, method, full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        write(path, "districts")
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_refused_excel_value_keeps_the_earlier_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that text a workbook cannot hold leaves the earlier workbook as it was."""
+    client, _ = make_client()
+    path = client.to_excel(tmp_path / "d.xlsx", "districts")
+    before = path.read_bytes()
+    bad = pd.DataFrame({"name": ["control character \x01"]})
+    monkeypatch.setattr(client, "districts", lambda: bad)
+    with pytest.raises(IllegalCharacterError):
+        client.to_excel(path, "districts")
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_to_excel_rejects_too_many_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that more rows than a sheet holds raise an error that names the other formats."""
+    monkeypatch.setattr(frames, "_EXCEL_ROWS", 4)
+    client, _ = make_client()
+    assert client.to_excel(tmp_path / "d.xlsx", "districts").exists()
+    with pytest.raises(ValueError, match=r"holds 3 rows .* to_csv or to_parquet"):
+        client.to_excel(tmp_path / "f.xlsx", "fuel_types")
+    assert not (tmp_path / "f.xlsx").exists()
+
+
+def test_writers_need_an_existing_folder(tmp_path: Path) -> None:
+    """This function checks that a missing folder is an error that names it."""
+    client, _ = make_client()
+    with pytest.raises(OSError, match=r"non-existent directory.*missing"):
+        client.to_json(tmp_path / "missing" / "d.json", "districts")
 
 
 def test_to_excel_rejects_non_excel_suffix(tmp_path: Path) -> None:

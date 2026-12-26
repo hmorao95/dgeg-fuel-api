@@ -78,6 +78,7 @@ from dgeg_fuel.frames import (
     _tidy_daily,  # For the tidy daily averages
     _tidy_prices,  # For the tidy station prices
     _write_excel,  # For writing Excel workbooks
+    _write_whole,  # For keeping an earlier file when a write fails
 )
 from dgeg_fuel.incremental import (
     _UPDATABLE,  # For the updatable datasets
@@ -1140,7 +1141,7 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_csv(path, index=False)
+        _write_whole(path, lambda part: frame.to_csv(part, index=False))
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
@@ -1180,7 +1181,7 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_parquet(path, index=False)
+        _write_whole(path, lambda part: frame.to_parquet(part, index=False))
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
@@ -1200,7 +1201,12 @@ class DGEGFuel(BaseClient):
         """
         path = Path(path)
         frame = self._frame(dataset, kwargs)
-        frame.to_json(path, orient="records", date_format="iso", force_ascii=False)
+        _write_whole(
+            path,
+            lambda part: frame.to_json(
+                part, orient="records", date_format="iso", force_ascii=False
+            ),
+        )
         _log.info("Wrote %d rows to %s", len(frame), path)
         return path
 
