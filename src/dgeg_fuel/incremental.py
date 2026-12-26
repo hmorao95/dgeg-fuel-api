@@ -10,6 +10,7 @@ which also writes the file with reproducible bytes.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import datetime as dt  # For the days an update asks for
 from pathlib import Path  # For the type of a stored extract's path
 from typing import Any  # For loose series types
 
@@ -43,6 +44,9 @@ _ATTRIBUTE_COLUMNS = frozenset(
 )
 # Time columns of a key: parsed back to datetimes and sorted last.
 _TIME_COLUMNS = ("date", "updated_at")
+# How far before the last stored day an update of the daily averages starts, so
+# that recent revisions are seen.
+_LOOKBACK = dt.timedelta(days=30)
 
 
 def _key_columns(frame: pd.DataFrame) -> list[str]:
@@ -102,6 +106,96 @@ def _key_as_text(frame: pd.DataFrame, key: list[str]) -> pd.DataFrame:
         else:
             out[col] = out[col].astype(str)
     return out
+
+
+def _stored_spans(
+    existing: pd.DataFrame | str | Path,
+) -> dict[str, tuple[dt.date, dt.date]]:
+    """
+    This function reads the first and last day that stored daily averages hold of each fuel.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract, in either
+            shape, or a CSV path.
+
+    Returns:
+        dict[str, tuple[dt.date, dt.date]]: Fuel name to first and last day;
+        empty for a missing file, one without rows and one without ``date``
+        and ``fuel`` columns.
+    """
+    if isinstance(existing, pd.DataFrame):
+        stored = existing
+    else:
+        path = Path(existing)
+        if not path.exists() or not path.stat().st_size:
+            return {}
+        stored = pd.read_csv(path, dtype=str)
+    if not {"date", "fuel"} <= set(stored.columns):
+        return {}
+    days = pd.to_datetime(stored["date"], format="ISO8601", errors="coerce")
+    spans = days.groupby(stored["fuel"].astype(str)).agg(["min", "max"]).dropna()
+    return {
+        str(fuel): (first.date(), last.date())
+        for fuel, first, last in spans.itertuples()
+    }
+
+
+def _update_start(spans: dict[str, tuple[dt.date, dt.date]], end: dt.date) -> dt.date:
+    """
+    This function returns the first day an update of the daily averages asks for.
+
+    That is 30 days before the last stored day (or before ``end``, if that is
+    earlier), so a pause between two updates leaves no hole, but not before the
+    file's first day.
+
+    Args:
+        spans (dict[str, tuple[dt.date, dt.date]]): What
+            :func:`_stored_spans` returned; not empty.
+        end (dt.date): The last day asked for.
+
+    Returns:
+        dt.date: The first day.
+    """
+    first = min(day for day, _ in spans.values())
+    start = min(end, max(day for _, day in spans.values())) - _LOOKBACK
+    # An end before the file extends the file backwards.
+    return start if end < first else max(start, first)
+
+
+def _gaps(
+    fuels: set[str], spans: dict[str, tuple[dt.date, dt.date]], start: dt.date
+) -> dict[str, dt.date]:
+    """
+    This function finds the fuels that lack days before ``start`` in the stored averages.
+
+    Args:
+        fuels (set[str]): The fuels to check.
+        spans (dict[str, tuple[dt.date, dt.date]]): What
+            :func:`_stored_spans` returned; not empty.
+        start (dt.date): The first day fetched.
+
+    Returns:
+        dict[str, dt.date]: Fuel name to its first missing day: the file's
+        first day for a fuel the file does not hold, otherwise the day after
+        the fuel's last one. Fuels without a gap are left out.
+    """
+    begin = min(first for first, _ in spans.values())
+    day = dt.timedelta(days=1)
+    since = {f: spans[f][1] + day if f in spans else begin for f in sorted(fuels)}
+    return {fuel: first for fuel, first in since.items() if first < start}
+
+
+def _gap_text(gaps: dict[str, dt.date]) -> str:
+    """
+    This function writes the fuels of :func:`_gaps` for a message.
+
+    Args:
+        gaps (dict[str, dt.date]): Fuel name to first missing day.
+
+    Returns:
+        str: For example ``"Gasóleo simples (from 2026-01-01)"``.
+    """
+    return ", ".join(f"{fuel} (from {day})" for fuel, day in gaps.items())
 
 
 def _read_existing(

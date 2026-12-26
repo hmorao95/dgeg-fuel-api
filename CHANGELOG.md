@@ -7,8 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Without `start`, `update_csv` no longer adds days before the file's first day.
+
 ### Fixed
 
+- `update_csv` and `new_observations` left a hole in the daily averages when the last
+  stored day was more than 31 days ago, without a warning. Without `start` they
+  always asked for the last 30 days. They now start 30 days before the last stored
+  day.
+- A fuel added to an existing file got the last 30 days only. It is now fetched from
+  the file's first day.
+- **Files to complete:** files of daily averages that all releases up to 0.6.0
+  updated without `start`, after a pause of more than 31 days or with a fuel added
+  later. They lack days in the middle, or a fuel begins later than the others. An
+  ordinary run does not fill such holes. Run `update_csv` once with the file's usual
+  arguments and `start` at its first day; nothing has to be deleted. Some fuels do
+  begin later (the "simples" fuels in 2015) or have days DGEG does not publish
+  (Biodiesel B15).
+- With `start`, `update_csv` and `new_observations` fetch what is asked for, as
+  before, and log a warning that names the fuels for which it leaves days out.
+- The documentation said that the first run of `update_csv` writes the full extract.
+  Without `start` it writes the last 30 days of the daily averages.
 - The documentation called `price_std` the standard deviation and a value of 0 real.
   All releases up to 0.6.0 say so. It fits DGEG's figures up to 27 September 2021.
   From 28 September 2021, the same day for all 14 fuels, it does not: for example

@@ -308,7 +308,8 @@ class _Cli:
                 ``station_prices`` (both a log of price changes).
             fuels (Any): Fuel ids or names, comma-separated; all if omitted
                 (not used by ``station_prices``).
-            start (str | None): First day for ``daily_averages``.
+            start (str | None): First day for ``daily_averages`` (default: 30
+                days before the last stored day; on a first run, 30 days ago).
             end (str | None): Last day for ``daily_averages``.
             tidy (bool): Keep the file in the shared tidy shape.
             station_id (int | None): The station, for ``station_prices``

@@ -140,12 +140,24 @@ pip install "dgeg-fuel-api[polars]"
 ### Incremental updates
 
 ```python
-dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # run daily
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101, start="2015-06-01")  # once
+dgeg.update_csv("pmd.csv", "daily_averages", fuels=2101)  # every later run
 dgeg.update_csv("prices.csv", "stations", municipalities="Oeiras")
 delta = dgeg.new_observations(old_frame, "daily_averages", start="2026-01-01")
 ```
 
-The first run writes the full extract; later runs upsert on the row key
+The days asked for of the daily averages, without `start`:
+
+- The first run writes the last 30 days only. Give it `start` for a longer file.
+- A later run starts 30 days before the last stored day, however long ago that is,
+  and never before the file's first day.
+- A fuel the file does not hold yet is fetched from the file's first day, and one
+  left out of recent runs from where it stopped, in requests of their own.
+
+A `start` you give is kept to. If it leaves such days out, a warning names the
+fuels and the `start` that completes them.
+
+The first run writes everything it fetched; later runs upsert on the row key
 (`date` and `fuel` for daily averages; `station_id`, `fuel` and `updated_at`
 for station prices; the dimension columns plus `date` in the tidy shape),
 overwrite revised values, append new rows and keep history the new pull no
