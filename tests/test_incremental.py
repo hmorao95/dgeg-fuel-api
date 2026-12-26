@@ -388,13 +388,9 @@ def test_new_observations_after_a_pause(tmp_path: Path, tidy: bool) -> None:
     old.to_csv(csv, index=False)
     for existing in (old, csv):
         new = client.new_observations(existing, fuels=[2101, 3201], tidy=tidy)
-        days = new.groupby("fuel")["date"].agg(["min", "max", "nunique"])
-        assert days.loc[DIESEL].tolist() == [
-            pd.Timestamp(_ago(59)),
-            pd.Timestamp(_ago(1)),
-            59,
-        ]
-        assert days.loc[PETROL, "nunique"] == 200
+        for fuel, days in ((DIESEL, _every_day(59)), (PETROL, _every_day(200))):
+            dates = new.loc[new["fuel"] == fuel, "date"].dt.strftime("%Y-%m-%d")
+            assert sorted(set(dates)) == days
         order = ["fuel", "variable", "date"] if tidy else ["date", "fuel"]
         assert new.equals(new.sort_values(order, ignore_index=True))
 

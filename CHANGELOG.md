@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   arguments and `start` at its first day; nothing has to be deleted. Some fuels do
   begin later (the "simples" fuels in 2015) or have days DGEG does not publish
   (Biodiesel B15).
+- `dgeg-fuel update-csv --dataset stations` takes `--brand`, `--station-type`,
+  `--district` and `--municipalities`, as `update_csv` does in Python. Up to 0.6.0
+  such a command wrote every station of the country into the file and only then
+  reported the unknown option. In a file updated that way, delete the rows of the
+  stations you did not ask for. With another dataset these options are an error, and
+  nothing is written. A misspelt option is still reported only after the command has
+  run.
 - With `start`, `update_csv` and `new_observations` fetch what is asked for, as
   before, and log a warning that names the fuels for which it leaves days out.
 - The documentation said that the first run of `update_csv` writes the full extract.

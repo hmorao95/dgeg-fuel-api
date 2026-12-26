@@ -268,6 +268,40 @@ def test_cli_tidy_parquet_and_update_csv(cli: dgeg_cli._Cli, tmp_path: Path) -> 
     assert status.startswith("Wrote 3 new/revised rows")
 
 
+def test_cli_update_csv_station_filters(
+    cli: dgeg_cli._Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that update-csv passes the filters of the station search on."""
+    client, session = make_client()
+    monkeypatch.setattr(cli, "_dgeg", client)
+    fire.Fire(
+        cli,
+        command=["update-csv", "p.csv", "--dataset", "stations", "--fuels", "2101",
+                 "--brand", "MARCA A", "--station-type", "2", "--district", "Lisboa",
+                 "--municipalities", "Oeiras,Lisboa"],
+    )  # fmt: skip
+    query = next(p for endpoint, p in session.calls if endpoint == "PesquisarPostos")
+    assert query["idsTiposComb"] == "2101"
+    assert query["idMarca"] == "5"
+    assert query["idTipoPosto"] == "2"
+    assert query["idDistrito"] == "11"
+    assert query["idsMunicipios"] == "161,156"
+
+
+@pytest.mark.parametrize("dataset", ["daily_averages", "station-prices"])
+@pytest.mark.parametrize(
+    "option", ["--brand", "--station-type", "--district", "--municipalities"]
+)
+def test_cli_update_csv_refuses_a_filter_of_another_dataset(
+    cli: dgeg_cli._Cli, tmp_path: Path, dataset: str, option: str
+) -> None:
+    """This function checks that a filter of the station search is refused elsewhere, before a file is written."""
+    command = ["update-csv", "p.csv", "--dataset", dataset, "--station-id", "10001"]
+    with pytest.raises(ValueError, match=f"{option} is an option of stations"):
+        fire.Fire(cli, command=[*command, option, "1"])
+    assert not (tmp_path / "outputs" / "p.csv").exists()
+
+
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
     """This function checks that piped standard streams are switched to UTF-8."""
 

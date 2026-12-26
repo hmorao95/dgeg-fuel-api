@@ -187,6 +187,7 @@ uv run dgeg-fuel daily-averages --fuels 3201,2101 --start 2026-01-01 --out pmd.c
 uv run dgeg-fuel daily-averages --tidy --out pmd.parquet
 uv run dgeg-fuel update-csv pmd.csv --fuels 2101          # daily averages
 uv run dgeg-fuel update-csv prices.csv --dataset stations --tidy
+uv run dgeg-fuel update-csv oeiras.csv --dataset stations --municipalities Oeiras
 uv run dgeg-fuel update-csv board.csv --dataset station_prices --station-id 93269
 ```
 

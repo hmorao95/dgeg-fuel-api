@@ -297,6 +297,10 @@ class _Cli:
         end: str | None = None,
         tidy: bool = False,
         station_id: int | None = None,
+        brand: str | None = None,
+        station_type: str | None = None,
+        district: str | None = None,
+        municipalities: Any = None,  # ruff: ignore[any-type] - Fire passes str, int or tuple
     ) -> str:
         """
         This method incrementally updates a CSV (``dgeg-fuel update-csv PATH ...``).
@@ -314,16 +318,36 @@ class _Cli:
             tidy (bool): Keep the file in the shared tidy shape.
             station_id (int | None): The station, for ``station_prices``
                 (required there).
+            brand (str | None): For ``stations``: brand id or name.
+            station_type (str | None): For ``stations``: station-type id or
+                name.
+            district (str | None): For ``stations``: district id or name.
+            municipalities (Any): For ``stations``: municipality ids or names,
+                comma-separated.
 
         Returns:
             str: A status line with the number of rows added or revised.
 
         Raises:
-            ValueError: For ``station_prices`` without ``--station-id``.
+            ValueError: For ``station_prices`` without ``--station-id``, and
+                for a filter of ``stations`` with another dataset.
         """
         kwargs: dict[str, Any] = {"fuels": fuels, "tidy": bool(tidy)}
         name = dataset.replace("-", "_")
-        if name == "daily_averages":
+        filters = {
+            "brand": brand,
+            "station_type": station_type,
+            "district": district,
+            "municipalities": municipalities,
+        }
+        given = [option for option, value in filters.items() if value is not None]
+        if given and name != "stations":
+            flag = given[0].replace("_", "-")
+            msg = f"--{flag} is an option of stations, not {dataset}"
+            raise ValueError(msg)
+        if name == "stations":
+            kwargs |= filters
+        elif name == "daily_averages":
             kwargs["start"] = as_text(start)
             kwargs["end"] = as_text(end)
         elif name == "station_prices":
