@@ -33,7 +33,7 @@ from dgeg_fuel.exceptions import (
 from dgeg_fuel.models import Station  # For re-exporting the station record
 
 #: The package version (kept equal to pyproject.toml and CITATION.cff).
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "EARLIEST_DAILY_AVERAGE",
