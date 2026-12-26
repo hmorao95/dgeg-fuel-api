@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Changed
 
 - Without `start`, `update_csv` no longer adds days before the file's first day.
@@ -405,7 +407,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   deptry, interrogate (docstring coverage), codespell, pre-commit hooks, and
   GitHub Actions CI and publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hmorao95/dgeg-fuel-api/compare/v0.3.4...v0.4.0
